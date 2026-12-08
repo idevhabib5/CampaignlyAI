@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui";
 import { parseJson } from "@/lib/utils";
@@ -135,6 +135,7 @@ export default function WhatsAppPage() {
   const [lastScored, setLastScored] = useState<LastScored | null>(null);
   const [leadCount, setLeadCount] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   async function load() {
     const [res, leadsRes] = await Promise.all([fetch("/api/whatsapp"), fetch("/api/leads")]);
@@ -161,6 +162,14 @@ export default function WhatsAppPage() {
   }, [active]);
 
   const heldJob = active?.nurtureJobs?.find((j) => j.status === "held");
+
+  const lastMessageId = active?.messages?.at(-1)?.id;
+
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [active?.id, active?.messages?.length, lastMessageId]);
 
   async function action(payload: Record<string, string>) {
     const needsConversation = ![
@@ -332,9 +341,9 @@ export default function WhatsAppPage() {
         />
       ) : (
         <div className="grid gap-4 xl:grid-cols-3">
-          <div className="card overflow-hidden xl:col-span-1">
-            <div className="border-b border-[var(--line)] px-4 py-3 font-semibold">Inbox</div>
-            <div className="max-h-[70vh] divide-y divide-[var(--line)] overflow-y-auto">
+          <div className="card flex max-h-[min(82vh,880px)] flex-col overflow-hidden xl:col-span-1">
+            <div className="shrink-0 border-b border-[var(--line)] px-4 py-3 font-semibold">Inbox</div>
+            <div className="min-h-0 flex-1 divide-y divide-[var(--line)] overflow-y-auto">
               {conversations.map((c) => {
                 const last = c.messages[c.messages.length - 1];
                 return (
@@ -373,37 +382,21 @@ export default function WhatsAppPage() {
             </div>
           </div>
 
-          <div className="flex min-h-[520px] flex-col gap-4 xl:col-span-2">
-            <div className="card flex min-h-[420px] flex-1 flex-col">
+          <div className="flex min-h-[min(82vh,880px)] flex-col gap-4 xl:col-span-2">
+            <div className="card flex h-[min(72vh,760px)] min-h-[480px] flex-col overflow-hidden">
               {!active ? (
                 <div className="grid flex-1 place-items-center text-sm text-slate-500">
                   Select a conversation
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-2.5">
                     <div>
                       <div className="font-semibold text-teal-950">{active.lead.name}</div>
                       <div className="text-xs text-slate-500">
                         {active.lead.phone || "No phone"} · score {active.leadScore} ·{" "}
-                        {active.sentiment}
-                        {active.intentConfidence > 0 ? ` · intent ${active.intentConfidence}%` : ""}
-                      </div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        <span className="badge bg-sky-50 text-sky-800">
-                          Window: {windowLabel(active.serviceWindowExpiresAt)}
-                        </span>
-                        {active.lead.doNotContact && (
-                          <span className="badge bg-red-50 text-red-700">DNC</span>
-                        )}
-                        {active.lead.optIn === false && (
-                          <span className="badge bg-red-50 text-red-700">Opt-out</span>
-                        )}
-                        {heldJob && (
-                          <span className="badge bg-amber-50 text-amber-800">
-                            Held: {heldJob.holdReason || "blocked"}
-                          </span>
-                        )}
+                        {windowLabel(active.serviceWindowExpiresAt)}
+                        {heldJob ? ` · held: ${heldJob.holdReason}` : ""}
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -434,78 +427,79 @@ export default function WhatsAppPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2 border-b border-[var(--line)] px-4 py-2">
-                    {INTENT_PRESETS.map((p) => (
-                      <button
-                        key={p.label}
-                        type="button"
-                        disabled={busy || active.status === "CLOSED" || !connection?.connected}
-                        className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-teal-50"
-                        onClick={() =>
-                          action({ action: "simulate_inbound", content: p.content })
-                        }
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex-1 space-y-2 overflow-y-auto bg-[#e5ddd5]/60 p-4">
-                    {active.messages.map((m) => {
-                      const outbound = m.direction === "outbound";
-                      return (
-                        <div
-                          key={m.id}
-                          className={`flex ${outbound ? "justify-end" : "justify-start"}`}
-                        >
+                  {/* Messages pin above the typing bar; older history scrolls upward */}
+                  <div
+                    ref={chatScrollRef}
+                    className="min-h-0 flex-1 overflow-y-auto bg-[#e5ddd5]/60 px-3 py-4"
+                  >
+                    <div className="flex min-h-full flex-col justify-end gap-2">
+                      {active.messages.map((m) => {
+                        const outbound = m.direction === "outbound";
+                        return (
                           <div
-                            className={`max-w-[85%] rounded-lg px-3 py-2 text-sm shadow-sm ${
-                              outbound
-                                ? "bg-[#dcf8c6] text-slate-900"
-                                : "bg-white text-slate-800"
-                            }`}
+                            key={m.id}
+                            className={`flex ${outbound ? "justify-end" : "justify-start"}`}
                           >
-                            <div className="mb-0.5 text-[10px] font-semibold uppercase text-slate-500">
-                              {m.sender}
-                            </div>
-                            <div className="whitespace-pre-wrap break-words">{m.content}</div>
-                            <div className="mt-1 flex justify-end gap-1.5 text-[10px] text-slate-500">
-                              <span>{formatTime(m.createdAt)}</span>
-                              {m.deliveryStatus && <span>· {m.deliveryStatus}</span>}
+                            <div
+                              className={`max-w-[min(85%,28rem)] rounded-lg px-3 py-2 text-sm shadow-sm ${
+                                outbound
+                                  ? "bg-[#dcf8c6] text-slate-900"
+                                  : "bg-white text-slate-800"
+                              }`}
+                            >
+                              <div className="whitespace-pre-wrap break-words">{m.content}</div>
+                              <div className="mt-1 flex justify-end gap-1.5 text-[10px] text-slate-500">
+                                <span>{formatTime(m.createdAt)}</span>
+                                {m.deliveryStatus && <span>· {m.deliveryStatus}</span>}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <form
-                    onSubmit={sendOwner}
-                    className="flex gap-2 border-t border-[var(--line)] bg-[#f0f2f5] p-3"
-                  >
-                    <input
-                      className="input rounded-full"
-                      placeholder={
-                        active.status === "MANUAL"
-                          ? "Type a message"
-                          : "Take over to type, or use intent presets above"
-                      }
-                      value={ownerMsg}
-                      onChange={(e) => setOwnerMsg(e.target.value)}
-                      disabled={active.status === "CLOSED"}
-                    />
-                    <button
-                      className="btn-primary rounded-full px-5"
-                      disabled={
-                        busy ||
-                        !ownerMsg.trim() ||
-                        active.status === "CLOSED" ||
-                        !connection?.connected
-                      }
-                    >
-                      Send
-                    </button>
-                  </form>
+                  <div className="shrink-0 border-t border-[var(--line)] bg-[#f0f2f5]">
+                    <div className="flex flex-wrap gap-1.5 px-3 pt-2">
+                      {INTENT_PRESETS.map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          disabled={busy || active.status === "CLOSED" || !connection?.connected}
+                          className="rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-teal-50"
+                          onClick={() =>
+                            action({ action: "simulate_inbound", content: p.content })
+                          }
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <form onSubmit={sendOwner} className="flex gap-2 p-3 pt-2">
+                      <input
+                        className="input rounded-full"
+                        placeholder={
+                          active.status === "MANUAL"
+                            ? "Type a message"
+                            : "Take over to type a message"
+                        }
+                        value={ownerMsg}
+                        onChange={(e) => setOwnerMsg(e.target.value)}
+                        disabled={active.status === "CLOSED"}
+                      />
+                      <button
+                        className="btn-primary rounded-full px-5"
+                        disabled={
+                          busy ||
+                          !ownerMsg.trim() ||
+                          active.status === "CLOSED" ||
+                          !connection?.connected
+                        }
+                      >
+                        Send
+                      </button>
+                    </form>
+                  </div>
                 </>
               )}
             </div>
