@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
@@ -16,6 +17,8 @@ import {
   LogOut,
   Link2,
   Shield,
+  PanelLeftClose,
+  PanelLeft,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +39,8 @@ const adminLinks = [
   { href: "/dashboard", label: "Owner view", icon: LayoutDashboard },
 ];
 
+const SIDEBAR_KEY = "campaignly-sidebar-collapsed";
+
 export function DashboardShell({
   children,
   user,
@@ -46,6 +51,27 @@ export function DashboardShell({
   const pathname = usePathname();
   const router = useRouter();
   const links = user.role === "ADMIN" && pathname.startsWith("/admin") ? adminLinks : ownerLinks;
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(SIDEBAR_KEY) === "1") setCollapsed(true);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  function toggleSidebar() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
 
   async function logout() {
     await fetch("/api/auth/session", { method: "DELETE" });
@@ -56,29 +82,44 @@ export function DashboardShell({
   return (
     <div className="min-h-screen bg-[var(--surface)] bg-dash-grid bg-grid">
       <div className="mx-auto flex min-h-screen max-w-[1440px]">
-        <aside className="hidden w-64 shrink-0 border-r border-[var(--line)] bg-white/90 p-4 md:flex md:flex-col">
-          <Link href="/dashboard" className="inline-flex items-center gap-2">
+        <aside
+          className={cn(
+            "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[var(--line)] bg-white/90 transition-[width] duration-200 md:flex",
+            collapsed ? "w-[4.5rem] p-3" : "w-64 p-4"
+          )}
+        >
+          <Link
+            href="/dashboard"
+            className={cn("inline-flex items-center gap-2", collapsed && "justify-center")}
+            title="Campaignly.AI"
+          >
             <Image src="/brand/logo-mark.svg" alt="" width={28} height={28} />
-            <span className="font-display text-xl font-semibold text-teal-900">
-              Campaignly<span className="text-orange-600">.AI</span>
-            </span>
+            {!collapsed && (
+              <span className="font-display text-xl font-semibold text-teal-900">
+                Campaignly<span className="text-orange-600">.AI</span>
+              </span>
+            )}
           </Link>
-          <p className="mt-1 truncate text-xs text-slate-500">
-            {user.businessName || (user.role === "ADMIN" ? "Platform Admin" : "Business workspace")}
-          </p>
+          {!collapsed && (
+            <p className="mt-1 truncate text-xs text-slate-500">
+              {user.businessName || (user.role === "ADMIN" ? "Platform Admin" : "Business workspace")}
+            </p>
+          )}
           <nav className="mt-8 flex flex-1 flex-col gap-1">
             {user.role === "ADMIN" && (
               <Link
                 href="/admin"
+                title="Admin"
                 className={cn(
                   "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium",
+                  collapsed && "justify-center px-2",
                   pathname.startsWith("/admin")
                     ? "bg-teal-700 text-white"
                     : "text-slate-600 hover:bg-teal-50"
                 )}
               >
-                <Shield className="h-4 w-4" />
-                Admin
+                <Shield className="h-4 w-4 shrink-0" />
+                {!collapsed && "Admin"}
               </Link>
             )}
             {links.map((l) => {
@@ -88,33 +129,52 @@ export function DashboardShell({
                 <Link
                   key={l.href}
                   href={l.href}
+                  title={l.label}
                   className={cn(
                     "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition",
+                    collapsed && "justify-center px-2",
                     active ? "bg-teal-700 text-white" : "text-slate-600 hover:bg-teal-50"
                   )}
                 >
-                  <Icon className="h-4 w-4" />
-                  {l.label}
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!collapsed && l.label}
                 </Link>
               );
             })}
           </nav>
-          <button onClick={logout} className="btn-secondary mt-4 w-full justify-start">
-            <LogOut className="h-4 w-4" />
-            Log out
+          <button
+            onClick={logout}
+            title="Log out"
+            className={cn(
+              "btn-secondary mt-4 w-full",
+              collapsed ? "justify-center px-2" : "justify-start"
+            )}
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!collapsed && "Log out"}
           </button>
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex h-14 items-center justify-between border-b border-[var(--line)] bg-white/80 px-4 backdrop-blur md:px-6">
-            <div className="md:hidden">
-              <Link href="/dashboard" className="inline-flex items-center gap-2">
-                <Image src="/brand/logo-mark.svg" alt="" width={24} height={24} />
-                <span className="font-display text-lg font-semibold text-teal-900">Campaignly.AI</span>
-              </Link>
-            </div>
-            <div className="hidden text-sm text-slate-500 md:block">
-              Signed in as <span className="font-medium text-slate-800">{user.name}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="hidden rounded-lg p-2 text-slate-600 hover:bg-teal-50 md:inline-flex"
+                onClick={toggleSidebar}
+                aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
+              >
+                {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
+              </button>
+              <div className="md:hidden">
+                <Link href="/dashboard" className="inline-flex items-center gap-2">
+                  <Image src="/brand/logo-mark.svg" alt="" width={24} height={24} />
+                  <span className="font-display text-lg font-semibold text-teal-900">Campaignly.AI</span>
+                </Link>
+              </div>
+              <div className="hidden text-sm text-slate-500 md:block">
+                Signed in as <span className="font-medium text-slate-800">{user.name}</span>
+              </div>
             </div>
             <div className="flex items-center gap-3">
               <Link href="/dashboard" className="relative rounded-lg p-2 hover:bg-teal-50 md:hidden">

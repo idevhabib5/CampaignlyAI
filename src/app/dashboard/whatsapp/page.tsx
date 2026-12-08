@@ -265,7 +265,7 @@ export default function WhatsAppPage() {
     <div>
       <PageHeader
         title="WhatsApp AI Agent"
-        description="Cloud connection, scoring, 24h window / templates, nurture jobs, and owner takeover."
+        description="Live inbox for leads messaging your Cloud number."
         actions={
           <div className="flex flex-wrap gap-2">
             <button
@@ -302,23 +302,22 @@ export default function WhatsAppPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <StatusBadge status={connection?.status || "DISCONNECTED"} />
+        {(platformNumber || connection?.displayNumber) && (
+          <span className="badge bg-teal-50 text-teal-800">
+            {platformNumber || connection?.displayNumber}
+          </span>
+        )}
         {connection?.templatesReady && (
           <span className="badge bg-emerald-50 text-emerald-800">Templates ready</span>
-        )}
-        <span className="badge bg-slate-100 text-slate-700">
-          {connection?.mockMode !== false ? "Mock Cloud API" : "Live Graph"}
-        </span>
-        {connection?.displayNumber && (
-          <span className="text-xs text-slate-500">{connection.displayNumber}</span>
         )}
       </div>
 
       <div className="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">
-        Shared Cloud number{" "}
-        <span className="font-semibold">{platformNumber || connection?.displayNumber || "—"}</span>
-        : anyone who WhatsApps this number is accepted into this inbox (auto-connect on). Use
-        presets to simulate, or <span className="font-semibold">Run follow-up jobs</span> for
-        nurture ticks. Takeover cancels queued AI sends.
+        Cloud number{" "}
+        <span className="font-semibold">
+          {platformNumber || connection?.displayNumber || "+923196019475"}
+        </span>
+        — inbound WhatsApp messages to this number appear in this inbox.
       </div>
       {notice && (
         <div className="mb-4 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-800">{notice}</div>
