@@ -27,10 +27,12 @@ model User {
   mediaAssets    MediaAsset[]
   campaigns      Campaign[]
   leads          Lead[]
-  conversations  WhatsAppConversation[]
-  subscription   Subscription?
-  notifications  Notification[]
-  metaConnection MetaConnection?
+  conversations       WhatsAppConversation[]
+  subscription        Subscription?
+  notifications       Notification[]
+  metaConnection      MetaConnection?
+  whatsAppConnection  WhatsAppConnection?
+  nurtureJobs         NurtureJob[]
 }
 
 model BusinessProfile {
@@ -163,57 +165,105 @@ model Campaign {
 }
 
 model Lead {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   userId          String
   campaignId      String?
   name            String
   email           String?
   phone           String?
-  source          String   @default("meta_lead_form")
-  status          String   @default("NEW") // NEW | CONTACTED | NURTURING | QUALIFIED | CONVERSION_READY | CONVERTED | LOST
-  score           Int      @default(0)
+  source          String    @default("meta_lead_form")
+  status          String    @default("NEW") // NEW | CONTACTED | NURTURING | QUALIFIED | CONVERSION_READY | CONVERTED | LOST | DO_NOT_CONTACT
+  score           Int       @default(0)
   category        String?
   notes           String?
-  engagementLevel String   @default("low")
-  lastActivityAt  DateTime @default(now())
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  engagementLevel String    @default("low")
+  optIn           Boolean   @default(true)
+  doNotContact    Boolean   @default(false)
+  readyNotifiedAt DateTime?
+  metaLeadId      String?
+  lastActivityAt  DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   campaign     Campaign?             @relation(fields: [campaignId], references: [id])
   conversation WhatsAppConversation?
+  nurtureJobs  NurtureJob[]
+}
+
+model WhatsAppConnection {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  status          String    @default("DISCONNECTED") // CONNECTED | DISCONNECTED | INVALID
+  phoneNumberId   String?
+  displayNumber   String?
+  wabaId          String?
+  tokenPreview    String?
+  templatesReady  Boolean   @default(false)
+  connectedAt     DateTime?
+  disconnectedAt  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model WhatsAppConversation {
-  id                 String   @id @default(cuid())
-  userId             String
-  leadId             String   @unique
-  status             String   @default("AI_ACTIVE") // AI_ACTIVE | MANUAL | CLOSED
-  leadScore          Int      @default(0)
-  sentiment          String   @default("neutral") // positive | neutral | negative
-  intent             String   @default("unknown") // purchase_ready | pricing | scheduling | information | objection | rejection | unknown
-  intentConfidence   Int      @default(0)
-  scoringBreakdown   String?  // JSON: signals + contribution breakdown
-  readyForConversion Boolean  @default(false)
-  escalateToOwner    Boolean  @default(false)
-  followUpDelayHours Int      @default(24)
-  lastMessageAt      DateTime @default(now())
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                     String    @id @default(cuid())
+  userId                 String
+  leadId                 String    @unique
+  status                 String    @default("AI_ACTIVE") // AI_ACTIVE | MANUAL | CLOSED
+  leadScore              Int       @default(0)
+  sentiment              String    @default("neutral")
+  intent                 String    @default("unknown")
+  intentConfidence       Int       @default(0)
+  scoringBreakdown       String?
+  readyForConversion     Boolean   @default(false)
+  escalateToOwner        Boolean   @default(false)
+  followUpDelayHours     Int       @default(24)
+  serviceWindowExpiresAt DateTime?
+  optOutAt               DateTime?
+  lastMessageAt          DateTime  @default(now())
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
-  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  lead     Lead              @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  messages WhatsAppMessage[]
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead        Lead              @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  messages    WhatsAppMessage[]
+  nurtureJobs NurtureJob[]
 }
 
 model WhatsAppMessage {
-  id             String   @id @default(cuid())
-  conversationId String
-  direction      String
-  sender         String
-  content        String
-  createdAt      DateTime @default(now())
+  id                String   @id @default(cuid())
+  conversationId    String
+  direction         String // inbound | outbound
+  sender            String // LEAD | AI | OWNER | SYSTEM
+  content           String
+  providerMessageId String?
+  deliveryStatus    String   @default("sent") // queued | sent | delivered | read | failed
+  createdAt         DateTime @default(now())
 
+  conversation WhatsAppConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, providerMessageId])
+}
+
+model NurtureJob {
+  id             String    @id @default(cuid())
+  userId         String
+  leadId         String
+  conversationId String
+  eventKey       String    @unique
+  dueAt          DateTime
+  status         String    @default("queued") // queued | sent | canceled | failed | held
+  holdReason     String?
+  lastError      String?
+  processedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead         Lead                 @relation(fields: [leadId], references: [id], onDelete: Cascade)
   conversation WhatsAppConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 }
 

@@ -6,8 +6,10 @@ const prisma = new PrismaClient();
 async function main() {
   console.log("Seeding Campaignly.AI POC demo data...");
 
+  await prisma.nurtureJob.deleteMany();
   await prisma.whatsAppMessage.deleteMany();
   await prisma.whatsAppConversation.deleteMany();
+  await prisma.whatsAppConnection.deleteMany();
   await prisma.notification.deleteMany();
   await prisma.lead.deleteMany();
   await prisma.campaign.deleteMany();
@@ -216,6 +218,19 @@ async function main() {
     },
   });
 
+  await prisma.whatsAppConnection.create({
+    data: {
+      userId: owner.id,
+      status: "CONNECTED",
+      phoneNumberId: "phone_demo_1001",
+      displayNumber: "+15550001111",
+      wabaId: "waba_demo_1001",
+      tokenPreview: "EAAG...mock_wa_token",
+      templatesReady: true,
+      connectedAt: new Date(),
+    },
+  });
+
   const leads = await Promise.all([
     prisma.lead.create({
       data: {
@@ -223,12 +238,16 @@ async function main() {
         campaignId: campaign.id,
         name: "Jordan Lee",
         email: "jordan.lee@email.com",
-        phone: "+1-512-555-0142",
+        phone: "+15125550142",
         status: "CONVERSION_READY",
         score: 82,
         category: "hot",
         engagementLevel: "high",
         notes: "Asked about evening PT packages",
+        optIn: true,
+        doNotContact: false,
+        readyNotifiedAt: new Date(Date.now() - 3600000),
+        metaLeadId: "meta_lead_jordan",
       },
     }),
     prisma.lead.create({
@@ -237,11 +256,14 @@ async function main() {
         campaignId: campaign.id,
         name: "Sam Patel",
         email: "sam.patel@email.com",
-        phone: "+1-512-555-0198",
+        phone: "+15125550198",
         status: "NURTURING",
         score: 48,
         category: "warm",
         engagementLevel: "medium",
+        optIn: true,
+        doNotContact: false,
+        metaLeadId: "meta_lead_sam",
       },
     }),
     prisma.lead.create({
@@ -250,11 +272,14 @@ async function main() {
         campaignId: campaign.id,
         name: "Casey Morgan",
         email: "casey.m@email.com",
-        phone: "+1-512-555-0110",
+        phone: "+15125550110",
         status: "NEW",
         score: 10,
         category: "new",
         engagementLevel: "low",
+        optIn: true,
+        doNotContact: false,
+        metaLeadId: "meta_lead_casey",
       },
     }),
     prisma.lead.create({
@@ -263,11 +288,14 @@ async function main() {
         campaignId: campaign.id,
         name: "Taylor Brooks",
         email: "taylor.b@email.com",
-        phone: "+1-512-555-0177",
+        phone: "+15125550177",
         status: "QUALIFIED",
         score: 61,
         category: "warm",
         engagementLevel: "medium",
+        optIn: true,
+        doNotContact: false,
+        metaLeadId: "meta_lead_taylor",
       },
     }),
   ]);
@@ -280,6 +308,7 @@ async function main() {
       leadScore: 82,
       sentiment: "positive",
       intent: "purchase_ready",
+      serviceWindowExpiresAt: new Date(Date.now() + 20 * 3600000),
       intentConfidence: 90,
       escalateToOwner: true,
       followUpDelayHours: 0,
@@ -348,6 +377,7 @@ async function main() {
       intentConfidence: 75,
       escalateToOwner: false,
       followUpDelayHours: 24,
+      serviceWindowExpiresAt: new Date(Date.now() + 12 * 3600000),
       readyForConversion: false,
       scoringBreakdown: JSON.stringify({
         intentLabel: "Information seeking",

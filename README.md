@@ -21,7 +21,7 @@ Stack: **Next.js App Router + Prisma SQLite** (Vercel-capable). Service interfac
 10. **Meta** — mock OAuth connect, select Page/ad account, reconnect/disconnect.
 11. **Campaigns** — six objectives, attach media + creative, location confirm, placement preview, Bradley recheck, deploy/sync/pause.
 12. **Leads** — campaign conversion table + activity timeline; **Refresh from Meta**.
-13. **WhatsApp** — intent presets → scoring panel; click **Run follow-up jobs** (mock BullMQ tick).
+13. **WhatsApp** — connect Cloud → intent presets → Ready ≥70 → **Run follow-up jobs**; takeover cancels AI jobs.
 14. **Billing** — plan cards, mock checkout/portal; soft gates on trial.
 15. **Settings** — profile edit / plan badge.
 
@@ -107,6 +107,22 @@ Keep `USE_MOCK_META=true` for demos. Live Graph OAuth remains deferred until Met
 
 Smoke: with `npm run dev` running, `npx tsx scripts/smoke-meta.ts`.
 
+## Module 6 — hybrid WhatsApp Cloud
+
+| Capability | Implementation |
+|------------|----------------|
+| Connect / disconnect + templates (FR-084) | Persisted `WhatsAppConnection`; Settings + WhatsApp UI |
+| Webhook verify + signature + dedupe (FR-049) | `GET/POST /api/whatsapp/webhook`; phone→tenant; provider message ID |
+| Delivery status (FR-051) | `providerMessageId`, `deliveryStatus`, direction, timestamps |
+| Outbound gates (FR-044 / 047 / 048) | Connected + entitlement stub + opt-in + not DNC + not takeover; 24h window vs template; unique `NurtureJob.eventKey` |
+| Grounded AI reply (FR-045) | Business profile via Gemini/Groq when live AI; mock scorer otherwise |
+| Ready ≥70 once (FR-046 / 085 / 050) | Idempotent `readyNotifiedAt` + dashboard notification + mock email log |
+| Takeover (FR-052) | Cancels queued jobs; release rechecks gates |
+
+Keep `USE_MOCK_WHATSAPP=true` for demos (no Meta app review). Live Graph when `USE_MOCK_WHATSAPP=false` and `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_APP_SECRET` are set.
+
+Smoke: with `npm run dev` running, `npx tsx scripts/smoke-whatsapp.ts`.
+
 ## Vercel
 
 Environment variables:
@@ -139,7 +155,7 @@ Next.js App Router
 |---------|------|----------|
 | AI / RAG / Bradley | `src/lib/services/ai.ts` | Ad copy, variations, compliance |
 | Meta Graph | `src/lib/services/meta.ts` | OAuth, deploy, control, sync, health (persisted MetaConnection) |
-| WhatsApp | `src/lib/services/whatsapp.ts` | Intent/sentiment scoring, follow-ups |
+| WhatsApp | `src/lib/services/whatsapp/` | Cloud adapter, gates, jobs, scoring, webhooks |
 | Stripe | `src/lib/services/stripe.ts` | Checkout, portal, webhooks stubs |
 | Media / S3 | `src/lib/services/media/*` | Sharp + FFmpeg + Whisper; local or S3 storage |
 | Jobs | WhatsApp + Admin | Mock BullMQ follow-up ticks |

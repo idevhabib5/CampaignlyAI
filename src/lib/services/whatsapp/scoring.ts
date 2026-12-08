@@ -310,11 +310,9 @@ export function scoreInboundMessage(
   delta = Math.max(-40, Math.min(35, delta));
   const leadScore = Math.max(0, Math.min(100, currentScore + delta));
 
+  // FR-085: Ready at score >= 70 (caller skips Converted / DNC).
   const readyForConversion =
-    leadScore >= 75 &&
-    (intentHit.intent === "purchase_ready" ||
-      (intentHit.intent === "scheduling" && sentiment === "positive" && leadScore >= 80) ||
-      (intentHit.intent === "pricing" && sentiment === "positive" && leadScore >= 85));
+    leadScore >= 70 && intentHit.intent !== "rejection";
 
   const escalateToOwner =
     readyForConversion ||

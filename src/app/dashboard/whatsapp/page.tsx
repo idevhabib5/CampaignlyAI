@@ -10,6 +10,8 @@ type Message = {
   sender: string;
   content: string;
   createdAt: string;
+  deliveryStatus?: string;
+  providerMessageId?: string | null;
 };
 
 type ScoringBreakdown = {
@@ -27,6 +29,13 @@ type ScoringBreakdown = {
   escalateToOwner?: boolean;
 };
 
+type NurtureJob = {
+  id: string;
+  status: string;
+  holdReason?: string | null;
+  dueAt: string;
+};
+
 type Conversation = {
   id: string;
   status: string;
@@ -38,8 +47,25 @@ type Conversation = {
   readyForConversion: boolean;
   escalateToOwner: boolean;
   followUpDelayHours: number;
-  lead: { id: string; name: string; phone: string | null; status: string };
+  serviceWindowExpiresAt?: string | null;
+  lead: {
+    id: string;
+    name: string;
+    phone: string | null;
+    status: string;
+    optIn?: boolean;
+    doNotContact?: boolean;
+  };
   messages: Message[];
+  nurtureJobs?: NurtureJob[];
+};
+
+type Connection = {
+  connected: boolean;
+  status: string;
+  displayNumber: string | null;
+  templatesReady: boolean;
+  mockMode: boolean;
 };
 
 type LastScored = {
@@ -71,8 +97,17 @@ const INTENT_PRESETS = [
   { label: "Opt out", content: "Please stop messaging me, not interested." },
 ];
 
+function windowLabel(expiresAt?: string | null) {
+  if (!expiresAt) return "Closed (template)";
+  const ms = new Date(expiresAt).getTime() - Date.now();
+  if (ms <= 0) return "Closed (template)";
+  const hours = Math.max(1, Math.round(ms / 3600000));
+  return `Open ~${hours}h`;
+}
+
 export default function WhatsAppPage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [connection, setConnection] = useState<Connection | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -84,6 +119,7 @@ export default function WhatsAppPage() {
     const res = await fetch("/api/whatsapp");
     const data = await res.json();
     setConversations(data.conversations || []);
+    setConnection(data.connection || null);
     if (!activeId && data.conversations?.[0]) setActiveId(data.conversations[0].id);
     setLoading(false);
   }
@@ -100,16 +136,32 @@ export default function WhatsAppPage() {
     return parseJson<ScoringBreakdown>(active.scoringBreakdown, {});
   }, [active]);
 
+  const heldJob = active?.nurtureJobs?.find((j) => j.status === "held");
+
   async function action(payload: Record<string, string>) {
-    if (!active) return;
+    const needsConversation = ![
+      "run_followups",
+      "connect",
+      "disconnect",
+    ].includes(payload.action);
+    if (needsConversation && !active) return;
     setBusy(true);
     setNotice("");
     const res = await fetch("/api/whatsapp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId: active.id, ...payload }),
+      body: JSON.stringify({
+        ...(active && needsConversation ? { conversationId: active.id } : {}),
+        ...payload,
+      }),
     });
     const data = await res.json();
+    if (!res.ok) {
+      setNotice(data.error || "Action failed");
+      setBusy(false);
+      return;
+    }
+    if (data.connection) setConnection(data.connection);
     if (data.scored) {
       setLastScored({
         intentLabel: data.scored.intentLabel,
@@ -126,10 +178,13 @@ export default function WhatsAppPage() {
         scoringBreakdown: data.scored.scoringBreakdown,
       });
       if (data.scored.readyForConversion) {
-        setNotice("Conversion-ready — owner notification created (intent + score threshold met).");
+        setNotice("Conversion-ready — owner notification created (score ≥ 70).");
       } else if (data.scored.intent === "rejection") {
-        setNotice("Rejection detected — follow-ups stopped and lead marked lost.");
+        setNotice("Rejection detected — follow-ups stopped and lead marked DNC.");
       }
+    }
+    if (data.eligibility && !data.eligibility.ok) {
+      setNotice(`Release checked gates: ${data.eligibility.reason}`);
     }
     setBusy(false);
     await load();
@@ -146,6 +201,7 @@ export default function WhatsAppPage() {
     const data = await res.json();
     setNotice(data.message || `Processed ${data.processed || 0} follow-ups.`);
     if (data.conversations) setConversations(data.conversations);
+    if (data.connection) setConnection(data.connection);
     setBusy(false);
   }
 
@@ -165,17 +221,49 @@ export default function WhatsAppPage() {
     <div>
       <PageHeader
         title="WhatsApp AI Agent"
-        description="Scores each reply with intent + sentiment + behavioral signals, then escalates when conversion-ready."
+        description="Cloud connection, scoring, 24h window / templates, nurture jobs, and owner takeover."
         actions={
-          <button className="btn-secondary" disabled={busy || loading} onClick={runFollowups}>
-            {busy ? "Running jobs..." : "Run follow-up jobs"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {connection?.connected ? (
+              <button
+                className="btn-ghost text-red-700"
+                disabled={busy}
+                onClick={() => action({ action: "disconnect" })}
+              >
+                Disconnect
+              </button>
+            ) : (
+              <button
+                className="btn-secondary"
+                disabled={busy}
+                onClick={() => action({ action: "connect" })}
+              >
+                Connect WhatsApp
+              </button>
+            )}
+            <button className="btn-secondary" disabled={busy || loading} onClick={runFollowups}>
+              {busy ? "Running jobs..." : "Run follow-up jobs"}
+            </button>
+          </div>
         }
       />
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <StatusBadge status={connection?.status || "DISCONNECTED"} />
+        {connection?.templatesReady && (
+          <span className="badge bg-emerald-50 text-emerald-800">Templates ready</span>
+        )}
+        <span className="badge bg-slate-100 text-slate-700">
+          {connection?.mockMode !== false ? "Mock Cloud API" : "Live Graph"}
+        </span>
+        {connection?.displayNumber && (
+          <span className="text-xs text-slate-500">{connection.displayNumber}</span>
+        )}
+      </div>
+
       <div className="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">
-        Demo: <span className="font-semibold">Run follow-up jobs</span> simulates a BullMQ tick that
-        sends overdue AI/owner follow-ups based on each conversation&apos;s{" "}
-        <code className="text-xs">followUpDelayHours</code>.
+        Demo: simulate inbound replies, then <span className="font-semibold">Run follow-up jobs</span>{" "}
+        to tick nurture jobs (DB queue; mock BullMQ). Takeover cancels queued AI sends.
       </div>
       {notice && (
         <div className="mb-4 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-800">{notice}</div>
@@ -211,7 +299,9 @@ export default function WhatsAppPage() {
                   <div className="mt-1 flex flex-wrap gap-1">
                     <StatusBadge status={c.status} />
                     {c.intent && c.intent !== "unknown" && (
-                      <span className="badge bg-slate-100 text-slate-700">{c.intent.replaceAll("_", " ")}</span>
+                      <span className="badge bg-slate-100 text-slate-700">
+                        {c.intent.replaceAll("_", " ")}
+                      </span>
                     )}
                     {c.readyForConversion && <StatusBadge status="CONVERSION_READY" />}
                   </div>
@@ -236,6 +326,22 @@ export default function WhatsAppPage() {
                         {active.sentiment}
                         {active.intentConfidence > 0 ? ` · intent ${active.intentConfidence}%` : ""}
                       </div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        <span className="badge bg-sky-50 text-sky-800">
+                          Window: {windowLabel(active.serviceWindowExpiresAt)}
+                        </span>
+                        {active.lead.doNotContact && (
+                          <span className="badge bg-red-50 text-red-700">DNC</span>
+                        )}
+                        {active.lead.optIn === false && (
+                          <span className="badge bg-red-50 text-red-700">Opt-out</span>
+                        )}
+                        {heldJob && (
+                          <span className="badge bg-amber-50 text-amber-800">
+                            Held: {heldJob.holdReason || "blocked"}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {active.status === "AI_ACTIVE" ? (
@@ -257,8 +363,8 @@ export default function WhatsAppPage() {
                       )}
                       <button
                         className="btn-primary"
-                        disabled={busy || active.status === "CLOSED"}
-                        onClick={() => action({ action: "simulate_reply" })}
+                        disabled={busy || active.status === "CLOSED" || !connection?.connected}
+                        onClick={() => action({ action: "simulate_inbound" })}
                       >
                         Simulate lead reply
                       </button>
@@ -270,9 +376,11 @@ export default function WhatsAppPage() {
                       <button
                         key={p.label}
                         type="button"
-                        disabled={busy || active.status === "CLOSED"}
+                        disabled={busy || active.status === "CLOSED" || !connection?.connected}
                         className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-teal-50"
-                        onClick={() => action({ action: "simulate_reply", content: p.content })}
+                        onClick={() =>
+                          action({ action: "simulate_inbound", content: p.content })
+                        }
                       >
                         {p.label}
                       </button>
@@ -289,7 +397,12 @@ export default function WhatsAppPage() {
                             : "bg-white text-slate-800 shadow-sm"
                         }`}
                       >
-                        <div className="mb-1 text-[10px] uppercase opacity-70">{m.sender}</div>
+                        <div className="mb-1 flex items-center justify-between gap-2 text-[10px] uppercase opacity-70">
+                          <span>{m.sender}</span>
+                          {m.deliveryStatus && (
+                            <span className="normal-case opacity-90">{m.deliveryStatus}</span>
+                          )}
+                        </div>
                         {m.content}
                       </div>
                     ))}
@@ -309,7 +422,12 @@ export default function WhatsAppPage() {
                     />
                     <button
                       className="btn-primary"
-                      disabled={busy || !ownerMsg.trim() || active.status === "CLOSED"}
+                      disabled={
+                        busy ||
+                        !ownerMsg.trim() ||
+                        active.status === "CLOSED" ||
+                        !connection?.connected
+                      }
                     >
                       Send
                     </button>
@@ -322,7 +440,7 @@ export default function WhatsAppPage() {
               <div className="card p-4">
                 <div className="font-semibold text-teal-950">Intent & sentiment score</div>
                 <p className="mt-1 text-xs text-slate-500">
-                  Scope FE-3: score using sentiment and intent. FE-4: follow-up timing & escalation.
+                  FR-046 scoring · FR-085 Ready at ≥70 · FR-048 nurture jobs with gate recheck.
                 </p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-lg bg-teal-50 p-3">
