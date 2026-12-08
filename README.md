@@ -119,9 +119,9 @@ Smoke: with `npm run dev` running, `npx tsx scripts/smoke-meta.ts`.
 | Ready ≥70 once (FR-046 / 085 / 050) | Idempotent `readyNotifiedAt` + dashboard notification + mock email log |
 | Takeover (FR-052) | Cancels queued jobs; release rechecks gates |
 
-Keep `USE_MOCK_WHATSAPP=true` for demos (no Meta app review). Live Graph when `USE_MOCK_WHATSAPP=false` and `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_APP_SECRET` are set.
+Keep `USE_MOCK_WHATSAPP=true` for demos (no Meta app review). Live Graph when `USE_MOCK_WHATSAPP=false` and `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` are set. Production also needs `WHATSAPP_APP_SECRET` (webhook HMAC) and an approved `WHATSAPP_TEMPLATE_FOLLOWUP` for sends outside the 24h window.
 
-Smoke: with `npm run dev` running, `npx tsx scripts/smoke-whatsapp.ts`.
+Smoke: with `npm run dev` running, `npx tsx scripts/smoke-whatsapp.ts`. Live Graph check: `npx tsx scripts/test-whatsapp-live.ts`.
 
 ## Vercel
 

@@ -14,16 +14,21 @@ import {
   type IntentScoreResult,
 } from "./scoring";
 import {
+  fetchPhoneNumberProfile,
   getConfiguredDisplayNumber,
   getConfiguredPhoneNumberId,
   getConfiguredWabaId,
+  getFollowupTemplateLanguage,
+  getFollowupTemplateName,
   isMockWhatsAppEnabled,
+  listMessageTemplates,
   normalizePhone,
   parseWebhookPayload,
   phonesMatch,
   sendCloudTemplate,
   sendCloudText,
   isLiveWhatsAppCloudEnabled,
+  hasWhatsAppAppSecret,
   verifyWebhookSignature,
   type ParsedInboundMessage,
 } from "./cloud";
@@ -39,6 +44,8 @@ export type WhatsAppConnectionSnapshot = {
   wabaId: string | null;
   tokenPreview: string | null;
   templatesReady: boolean;
+  followupTemplate: string | null;
+  webhookSecretConfigured: boolean;
   mockMode: boolean;
   liveCloud: boolean;
 };
@@ -55,6 +62,7 @@ const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export async function getConnectionSnapshot(userId: string): Promise<WhatsAppConnectionSnapshot> {
   const row = await prisma.whatsAppConnection.findUnique({ where: { userId } });
   const status = (row?.status as WhatsAppConnectionSnapshot["status"]) || "DISCONNECTED";
+  const followupTemplate = getFollowupTemplateName() || null;
   return {
     connected: status === "CONNECTED",
     status,
@@ -63,6 +71,8 @@ export async function getConnectionSnapshot(userId: string): Promise<WhatsAppCon
     wabaId: row?.wabaId ?? null,
     tokenPreview: row?.tokenPreview ?? null,
     templatesReady: row?.templatesReady ?? false,
+    followupTemplate,
+    webhookSecretConfigured: hasWhatsAppAppSecret(),
     mockMode: isMockWhatsAppEnabled(),
     liveCloud: isLiveWhatsAppCloudEnabled(),
   };
@@ -70,33 +80,54 @@ export async function getConnectionSnapshot(userId: string): Promise<WhatsAppCon
 
 export async function connectWhatsApp(userId: string) {
   const phoneNumberId = getConfiguredPhoneNumberId();
-  const displayNumber = getConfiguredDisplayNumber();
-  const wabaId = getConfiguredWabaId();
+  let displayNumber = getConfiguredDisplayNumber();
+  const wabaId = getConfiguredWabaId() || null;
   const tokenPreview = isLiveWhatsAppCloudEnabled()
     ? `${(process.env.WHATSAPP_TOKEN || "").slice(0, 8)}…`
     : "EAAG...mock_wa_token";
+
+  let templatesReady = Boolean(getFollowupTemplateName()) || !isLiveWhatsAppCloudEnabled();
+  let status: "CONNECTED" | "INVALID" = "CONNECTED";
+
+  if (isLiveWhatsAppCloudEnabled()) {
+    const profile = await fetchPhoneNumberProfile(phoneNumberId);
+    if (!profile) {
+      status = "INVALID";
+    } else {
+      displayNumber = profile.displayPhoneNumber || displayNumber;
+    }
+    if (wabaId) {
+      const templates = await listMessageTemplates(wabaId);
+      const followup = getFollowupTemplateName();
+      templatesReady = followup
+        ? templates.some((t) => t.name === followup && t.status === "APPROVED")
+        : templates.some((t) => t.status === "APPROVED");
+    } else {
+      templatesReady = Boolean(getFollowupTemplateName());
+    }
+  }
 
   const connection = await prisma.whatsAppConnection.upsert({
     where: { userId },
     create: {
       userId,
-      status: "CONNECTED",
+      status,
       phoneNumberId,
       displayNumber,
       wabaId,
       tokenPreview,
-      templatesReady: true,
-      connectedAt: new Date(),
+      templatesReady,
+      connectedAt: status === "CONNECTED" ? new Date() : null,
       disconnectedAt: null,
     },
     update: {
-      status: "CONNECTED",
+      status,
       phoneNumberId,
       displayNumber,
       wabaId,
       tokenPreview,
-      templatesReady: true,
-      connectedAt: new Date(),
+      templatesReady,
+      connectedAt: status === "CONNECTED" ? new Date() : null,
       disconnectedAt: null,
     },
   });
@@ -176,9 +207,19 @@ export async function eligibilityCheck(params: {
     !!conversation.serviceWindowExpiresAt &&
     conversation.serviceWindowExpiresAt.getTime() > Date.now();
 
+  const useTemplate = !windowOpen;
+  if (useTemplate && isLiveWhatsAppCloudEnabled() && !getFollowupTemplateName()) {
+    return {
+      ok: false,
+      reason: "template_not_configured",
+      useTemplate: true,
+      windowOpen: false,
+    };
+  }
+
   return {
     ok: true,
-    useTemplate: !windowOpen,
+    useTemplate,
     windowOpen,
   };
 }
@@ -287,28 +328,39 @@ async function persistOutboundMessage(params: {
   useTemplate: boolean;
   phoneNumberId?: string | null;
 }) {
-  // Meta sandbox ships `hello_world`; override with WHATSAPP_TEMPLATE_FOLLOWUP when you approve your own.
-  const templateName = (process.env.WHATSAPP_TEMPLATE_FOLLOWUP || "hello_world").trim();
-  const send = params.useTemplate
-    ? await sendCloudTemplate({
-        toPhone: params.toPhone,
-        templateName,
-        // hello_world has no body vars; custom templates may pass one short param
-        bodyParams: templateName === "hello_world" ? undefined : [params.content.slice(0, 120)],
-        phoneNumberId: params.phoneNumberId || undefined,
-      })
-    : await sendCloudText({
-        toPhone: params.toPhone,
-        body: params.content,
-        phoneNumberId: params.phoneNumberId || undefined,
-      });
+  const templateName = getFollowupTemplateName();
+  let send;
+  if (params.useTemplate) {
+    if (!templateName && isLiveWhatsAppCloudEnabled()) {
+      throw new Error("template_not_configured");
+    }
+    const name = templateName || "hello_world";
+    send = await sendCloudTemplate({
+      toPhone: params.toPhone,
+      templateName: name,
+      languageCode: getFollowupTemplateLanguage(),
+      // hello_world has no body vars; custom templates may pass one short param
+      bodyParams: name === "hello_world" ? undefined : [params.content.slice(0, 120)],
+      phoneNumberId: params.phoneNumberId || undefined,
+    });
+  } else {
+    send = await sendCloudText({
+      toPhone: params.toPhone,
+      body: params.content,
+      phoneNumberId: params.phoneNumberId || undefined,
+    });
+  }
+
+  if (send.deliveryStatus === "failed") {
+    throw new Error(send.errorMessage || "whatsapp_send_failed");
+  }
 
   return prisma.whatsAppMessage.create({
     data: {
       conversationId: params.conversationId,
       direction: "outbound",
       sender: params.sender,
-      content: params.content,
+      content: params.useTemplate && templateName ? `[template:${templateName}] ${params.content}` : params.content,
       providerMessageId: send.providerMessageId,
       deliveryStatus: send.deliveryStatus,
     },

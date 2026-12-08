@@ -34,7 +34,8 @@ const wabaId = (process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || "").trim();
 const testTo = (process.env.WHATSAPP_TEST_TO || "").replace(/\D/g, "");
 
 async function graph(path: string, init?: RequestInit) {
-  const res = await fetch(`https://graph.facebook.com/v21.0/${path}`, {
+  const version = (process.env.WHATSAPP_GRAPH_VERSION || "v25.0").trim();
+  const res = await fetch(`https://graph.facebook.com/${version}/${path}`, {
     ...init,
     headers: {
       Authorization: `Bearer ${token}`,

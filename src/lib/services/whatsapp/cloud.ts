@@ -9,6 +9,7 @@ export type CloudSendResult = {
   providerMessageId: string;
   deliveryStatus: "queued" | "sent" | "failed";
   mock: boolean;
+  errorMessage?: string;
 };
 
 export type ParsedInboundMessage = {
@@ -27,8 +28,23 @@ export type ParsedStatusUpdate = {
   phoneNumberId?: string;
 };
 
+export type PhoneNumberProfile = {
+  id: string;
+  displayPhoneNumber: string | null;
+  verifiedName: string | null;
+  qualityRating: string | null;
+  status: string | null;
+};
+
+const GRAPH_VERSION = (process.env.WHATSAPP_GRAPH_VERSION || "v25.0").trim();
+
 function env(name: string) {
   return (process.env[name] || "").trim();
+}
+
+function graphUrl(path: string) {
+  const clean = path.replace(/^\//, "");
+  return `https://graph.facebook.com/${GRAPH_VERSION}/${clean}`;
 }
 
 export function isMockWhatsAppEnabled() {
@@ -61,7 +77,16 @@ export function getConfiguredDisplayNumber() {
 }
 
 export function getConfiguredWabaId() {
-  return env("WHATSAPP_BUSINESS_ACCOUNT_ID") || "waba_demo_1001";
+  return env("WHATSAPP_BUSINESS_ACCOUNT_ID") || "";
+}
+
+/** Approved follow-up template name. Empty = none configured (outside-24h sends must be held). */
+export function getFollowupTemplateName() {
+  return env("WHATSAPP_TEMPLATE_FOLLOWUP");
+}
+
+export function getFollowupTemplateLanguage() {
+  return env("WHATSAPP_TEMPLATE_LANGUAGE") || "en_US";
 }
 
 function mockMessageId(prefix: string) {
@@ -70,6 +95,13 @@ function mockMessageId(prefix: string) {
 
 /** Meta X-Hub-Signature-256; in mock mode accepts unsigned or mock-signed payloads. */
 export function verifyWebhookSignature(rawBody: string, signatureHeader: string | null): boolean {
+  if (isLiveWhatsAppCloudEnabled()) {
+    if (!hasWhatsAppAppSecret()) {
+      // Fail closed in live mode without app secret — unsigned POSTs would be forgeable.
+      return false;
+    }
+  }
+
   const secret = env("WHATSAPP_APP_SECRET") || "mock_whatsapp_app_secret";
 
   if (isMockWhatsAppEnabled() && !isLiveWhatsAppCloudEnabled()) {
@@ -93,6 +125,51 @@ export function signWebhookBody(rawBody: string): string {
   return `sha256=${digest}`;
 }
 
+export async function fetchPhoneNumberProfile(
+  phoneNumberId?: string
+): Promise<PhoneNumberProfile | null> {
+  if (!isLiveWhatsAppCloudEnabled()) return null;
+  const id = phoneNumberId || getConfiguredPhoneNumberId();
+  const token = env("WHATSAPP_TOKEN");
+  const res = await fetch(
+    graphUrl(
+      `${id}?fields=display_phone_number,verified_name,quality_rating,status,messaging_limit_tier`
+    ),
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    id?: string;
+    display_phone_number?: string;
+    verified_name?: string;
+    quality_rating?: string;
+    status?: string;
+    error?: { message?: string };
+  };
+  if (!res.ok || !data.id) return null;
+  return {
+    id: data.id,
+    displayPhoneNumber: data.display_phone_number || null,
+    verifiedName: data.verified_name || null,
+    qualityRating: data.quality_rating || null,
+    status: data.status || null,
+  };
+}
+
+export async function listMessageTemplates(wabaId?: string) {
+  const id = (wabaId || getConfiguredWabaId()).trim();
+  if (!id || !isLiveWhatsAppCloudEnabled()) return [];
+  const token = env("WHATSAPP_TOKEN");
+  const res = await fetch(
+    graphUrl(`${id}/message_templates?limit=50&fields=name,status,language`),
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    data?: Array<{ name: string; status: string; language: string }>;
+  };
+  if (!res.ok) return [];
+  return data.data || [];
+}
+
 export async function sendCloudText(params: {
   toPhone: string;
   body: string;
@@ -108,7 +185,17 @@ export async function sendCloudText(params: {
 
   const phoneNumberId = params.phoneNumberId || getConfiguredPhoneNumberId();
   const token = env("WHATSAPP_TOKEN");
-  const res = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+  const to = params.toPhone.replace(/\D/g, "");
+  if (!to) {
+    return {
+      providerMessageId: mockMessageId("wamid.fail"),
+      deliveryStatus: "failed",
+      mock: false,
+      errorMessage: "missing_recipient_phone",
+    };
+  }
+
+  const res = await fetch(graphUrl(`${phoneNumberId}/messages`), {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -116,15 +203,15 @@ export async function sendCloudText(params: {
     },
     body: JSON.stringify({
       messaging_product: "whatsapp",
-      to: params.toPhone.replace(/\D/g, ""),
+      to,
       type: "text",
-      text: { body: params.body },
+      text: { body: params.body, preview_url: false },
     }),
   });
 
   const data = (await res.json().catch(() => ({}))) as {
     messages?: Array<{ id?: string }>;
-    error?: { message?: string };
+    error?: { message?: string; code?: number; error_data?: { details?: string } };
   };
 
   if (!res.ok) {
@@ -132,6 +219,10 @@ export async function sendCloudText(params: {
       providerMessageId: mockMessageId("wamid.fail"),
       deliveryStatus: "failed",
       mock: false,
+      errorMessage:
+        data.error?.error_data?.details ||
+        data.error?.message ||
+        `graph_http_${res.status}`,
     };
   }
 
@@ -159,6 +250,16 @@ export async function sendCloudTemplate(params: {
 
   const phoneNumberId = params.phoneNumberId || getConfiguredPhoneNumberId();
   const token = env("WHATSAPP_TOKEN");
+  const to = params.toPhone.replace(/\D/g, "");
+  if (!to) {
+    return {
+      providerMessageId: mockMessageId("wamid.tplfail"),
+      deliveryStatus: "failed",
+      mock: false,
+      errorMessage: "missing_recipient_phone",
+    };
+  }
+
   const components =
     params.bodyParams && params.bodyParams.length > 0
       ? [
@@ -169,7 +270,7 @@ export async function sendCloudTemplate(params: {
         ]
       : undefined;
 
-  const res = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+  const res = await fetch(graphUrl(`${phoneNumberId}/messages`), {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -177,11 +278,11 @@ export async function sendCloudTemplate(params: {
     },
     body: JSON.stringify({
       messaging_product: "whatsapp",
-      to: params.toPhone.replace(/\D/g, ""),
+      to,
       type: "template",
       template: {
         name: params.templateName,
-        language: { code: params.languageCode || "en_US" },
+        language: { code: params.languageCode || getFollowupTemplateLanguage() },
         ...(components ? { components } : {}),
       },
     }),
@@ -189,6 +290,7 @@ export async function sendCloudTemplate(params: {
 
   const data = (await res.json().catch(() => ({}))) as {
     messages?: Array<{ id?: string }>;
+    error?: { message?: string; error_data?: { details?: string } };
   };
 
   if (!res.ok) {
@@ -196,6 +298,10 @@ export async function sendCloudTemplate(params: {
       providerMessageId: mockMessageId("wamid.tplfail"),
       deliveryStatus: "failed",
       mock: false,
+      errorMessage:
+        data.error?.error_data?.details ||
+        data.error?.message ||
+        `graph_http_${res.status}`,
     };
   }
 
@@ -299,7 +405,7 @@ export function buildMockInboundWebhook(params: {
     object: "whatsapp_business_account",
     entry: [
       {
-        id: getConfiguredWabaId(),
+        id: getConfiguredWabaId() || "waba_demo",
         changes: [
           {
             value: {

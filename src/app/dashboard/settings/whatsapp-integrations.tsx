@@ -12,7 +12,10 @@ type Connection = {
   wabaId: string | null;
   tokenPreview: string | null;
   templatesReady: boolean;
+  followupTemplate?: string | null;
+  webhookSecretConfigured?: boolean;
   mockMode: boolean;
+  liveCloud?: boolean;
 };
 
 export function WhatsAppIntegrationsCard() {
@@ -88,9 +91,21 @@ export function WhatsAppIntegrationsCard() {
           </dd>
         </div>
         <div className="flex justify-between gap-3">
-          <dt className="text-slate-500">Templates</dt>
+          <dt className="text-slate-500">Follow-up template</dt>
           <dd className="font-medium">
-            {connection?.templatesReady ? "Ready" : "Not ready"}
+            {connection?.followupTemplate || "none (24h text only)"}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-3">
+          <dt className="text-slate-500">Templates ready</dt>
+          <dd className="font-medium">
+            {connection?.templatesReady ? "Yes" : "No"}
+          </dd>
+        </div>
+        <div className="flex justify-between gap-3">
+          <dt className="text-slate-500">Webhook secret</dt>
+          <dd className="font-medium">
+            {connection?.webhookSecretConfigured ? "Configured" : "Missing"}
           </dd>
         </div>
         <div className="flex justify-between gap-3">
