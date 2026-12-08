@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Download } from "lucide-react";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui";
 import { parseJson } from "@/lib/utils";
 
@@ -105,6 +106,23 @@ function windowLabel(expiresAt?: string | null) {
   return `Open ~${hours}h`;
 }
 
+function formatTime(iso: string) {
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+function initials(name: string) {
+  return name
+    .split(" ")
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
 export default function WhatsAppPage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [connection, setConnection] = useState<Connection | null>(null);
@@ -115,13 +133,18 @@ export default function WhatsAppPage() {
   const [ownerMsg, setOwnerMsg] = useState("");
   const [notice, setNotice] = useState("");
   const [lastScored, setLastScored] = useState<LastScored | null>(null);
+  const [inboxQuery, setInboxQuery] = useState("");
+  const [leadCount, setLeadCount] = useState(0);
+  const [exporting, setExporting] = useState(false);
 
   async function load() {
-    const res = await fetch("/api/whatsapp");
-    const data = await res.json();
+    const [waRes, leadsRes] = await Promise.all([fetch("/api/whatsapp"), fetch("/api/leads")]);
+    const data = await waRes.json();
+    const leadsData = await leadsRes.json().catch(() => ({}));
     setConversations(data.conversations || []);
     setConnection(data.connection || null);
     setPlatformNumber(data.platformNumber || data.connection?.displayNumber || null);
+    setLeadCount(Array.isArray(leadsData.leads) ? leadsData.leads.length : 0);
     if (!activeId && data.conversations?.[0]) setActiveId(data.conversations[0].id);
     setLoading(false);
   }
@@ -133,6 +156,17 @@ export default function WhatsAppPage() {
 
   const active = conversations.find((c) => c.id === activeId) || null;
 
+  const filtered = useMemo(() => {
+    const q = inboxQuery.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter(
+      (c) =>
+        c.lead.name.toLowerCase().includes(q) ||
+        (c.lead.phone || "").toLowerCase().includes(q) ||
+        c.intent.toLowerCase().includes(q)
+    );
+  }, [conversations, inboxQuery]);
+
   const persistedScoring = useMemo(() => {
     if (!active?.scoringBreakdown) return null;
     return parseJson<ScoringBreakdown>(active.scoringBreakdown, {});
@@ -141,11 +175,7 @@ export default function WhatsAppPage() {
   const heldJob = active?.nurtureJobs?.find((j) => j.status === "held");
 
   async function action(payload: Record<string, string>) {
-    const needsConversation = ![
-      "run_followups",
-      "connect",
-      "disconnect",
-    ].includes(payload.action);
+    const needsConversation = !["run_followups", "connect", "disconnect"].includes(payload.action);
     if (needsConversation && !active) return;
     setBusy(true);
     setNotice("");
@@ -207,6 +237,26 @@ export default function WhatsAppPage() {
     setBusy(false);
   }
 
+  async function exportCustomers() {
+    setExporting(true);
+    try {
+      const res = await fetch("/api/leads?format=csv");
+      if (!res.ok) throw new Error("Export failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `campaignly-customers-${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice(`Exported ${leadCount} customer(s) from ads/leads.`);
+    } catch {
+      setNotice("Could not export customers.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   async function sendOwner(e: FormEvent) {
     e.preventDefault();
     if (!ownerMsg.trim()) return;
@@ -223,12 +273,20 @@ export default function WhatsAppPage() {
     <div>
       <PageHeader
         title="WhatsApp AI Agent"
-        description="Cloud connection, scoring, 24h window / templates, nurture jobs, and owner takeover."
+        description="Shared Cloud inbox — chat, score, and export ad customers."
         actions={
           <div className="flex flex-wrap gap-2">
+            <button
+              className="btn-secondary"
+              disabled={exporting || loading}
+              onClick={exportCustomers}
+            >
+              <Download className="h-4 w-4" />
+              {exporting ? "Exporting…" : `Export customers${leadCount ? ` (${leadCount})` : ""}`}
+            </button>
             {connection?.connected ? (
               <button
-                className="btn-ghost text-red-700"
+                className="btn-ghost text-red-700 dark:text-red-400"
                 disabled={busy}
                 onClick={() => action({ action: "disconnect" })}
               >
@@ -250,28 +308,25 @@ export default function WhatsAppPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <StatusBadge status={connection?.status || "DISCONNECTED"} />
         {connection?.templatesReady && (
-          <span className="badge bg-emerald-50 text-emerald-800">Templates ready</span>
+          <span className="badge bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+            Templates ready
+          </span>
         )}
-        <span className="badge bg-slate-100 text-slate-700">
+        <span className="badge bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
           {connection?.mockMode !== false ? "Mock Cloud API" : "Live Graph"}
         </span>
-        {connection?.displayNumber && (
-          <span className="text-xs text-slate-500">{connection.displayNumber}</span>
-        )}
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          {platformNumber || connection?.displayNumber || "—"}
+        </span>
       </div>
 
-      <div className="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">
-        Shared Cloud number{" "}
-        <span className="font-semibold">{platformNumber || connection?.displayNumber || "—"}</span>
-        : anyone who WhatsApps this number is accepted into this inbox (auto-connect on). Use
-        presets to simulate, or <span className="font-semibold">Run follow-up jobs</span> for
-        nurture ticks. Takeover cancels queued AI sends.
-      </div>
       {notice && (
-        <div className="mb-4 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-800">{notice}</div>
+        <div className="mb-3 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-800 dark:bg-orange-950/50 dark:text-orange-200">
+          {notice}
+        </div>
       )}
 
       {loading ? (
@@ -279,87 +334,100 @@ export default function WhatsAppPage() {
       ) : conversations.length === 0 ? (
         <EmptyState
           title="No conversations yet"
-          description="Sync a Meta lead to start an AI WhatsApp outreach thread."
+          description="Sync Meta leads or wait for inbound WhatsApp messages to this number."
         />
       ) : (
         <div className="grid gap-4 xl:grid-cols-3">
-          <div className="card overflow-hidden xl:col-span-1">
-            <div className="border-b border-[var(--line)] px-4 py-3 font-semibold">Inbox</div>
-            <div className="max-h-[70vh] divide-y divide-[var(--line)] overflow-y-auto">
-              {conversations.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => {
-                    setActiveId(c.id);
-                    setLastScored(null);
-                  }}
-                  className={`flex w-full flex-col items-start px-4 py-3 text-left hover:bg-teal-50/60 ${
-                    activeId === c.id ? "bg-teal-50" : ""
-                  }`}
-                >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="font-medium text-slate-900">{c.lead.name}</span>
-                    <span className="text-xs font-semibold text-teal-700">{c.leadScore}</span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    <StatusBadge status={c.status} />
-                    {c.intent && c.intent !== "unknown" && (
-                      <span className="badge bg-slate-100 text-slate-700">
-                        {c.intent.replaceAll("_", " ")}
-                      </span>
-                    )}
-                    {c.readyForConversion && <StatusBadge status="CONVERSION_READY" />}
-                  </div>
-                </button>
-              ))}
+          {/* Inbox — same col */}
+          <div className="card flex max-h-[78vh] flex-col overflow-hidden xl:col-span-1">
+            <div className="border-b border-[var(--line)] bg-[#008069] px-3 py-3 text-sm font-semibold text-white dark:bg-teal-800">
+              Chats
+            </div>
+            <div className="border-b border-[var(--line)] p-2">
+              <input
+                className="input py-2 text-sm"
+                placeholder="Search name or phone"
+                value={inboxQuery}
+                onChange={(e) => setInboxQuery(e.target.value)}
+              />
+            </div>
+            <div className="flex-1 divide-y divide-[var(--line)] overflow-y-auto">
+              {filtered.map((c) => {
+                const last = c.messages[c.messages.length - 1];
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() => {
+                      setActiveId(c.id);
+                      setLastScored(null);
+                    }}
+                    className={`flex w-full items-start gap-3 px-3 py-3 text-left transition hover:bg-teal-50/70 dark:hover:bg-teal-950/30 ${
+                      activeId === c.id ? "bg-[#f0f2f5] dark:bg-teal-950/40" : ""
+                    }`}
+                  >
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">
+                      {initials(c.lead.name)}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium text-slate-900 dark:text-slate-100">
+                          {c.lead.name}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-slate-500">
+                          {last ? formatTime(last.createdAt) : ""}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                        {last?.content || c.intent.replaceAll("_", " ")}
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        <span className="text-[10px] font-semibold text-teal-700 dark:text-teal-300">
+                          {c.leadScore}
+                        </span>
+                        {c.readyForConversion && <StatusBadge status="CONVERSION_READY" />}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
+          {/* Thread + scoring — same xl:col-span-2 */}
           <div className="flex min-h-[520px] flex-col gap-4 xl:col-span-2">
-            <div className="card flex min-h-[420px] flex-1 flex-col">
+            <div className="card flex min-h-[420px] flex-1 flex-col overflow-hidden">
               {!active ? (
                 <div className="grid flex-1 place-items-center text-sm text-slate-500">
                   Select a conversation
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
-                    <div>
-                      <div className="font-semibold text-teal-950">{active.lead.name}</div>
-                      <div className="text-xs text-slate-500">
-                        {active.lead.phone || "No phone"} · score {active.leadScore} ·{" "}
-                        {active.sentiment}
-                        {active.intentConfidence > 0 ? ` · intent ${active.intentConfidence}%` : ""}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[#008069] px-4 py-2.5 text-white dark:bg-teal-800">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-xs font-bold">
+                        {initials(active.lead.name)}
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        <span className="badge bg-sky-50 text-sky-800">
-                          Window: {windowLabel(active.serviceWindowExpiresAt)}
-                        </span>
-                        {active.lead.doNotContact && (
-                          <span className="badge bg-red-50 text-red-700">DNC</span>
-                        )}
-                        {active.lead.optIn === false && (
-                          <span className="badge bg-red-50 text-red-700">Opt-out</span>
-                        )}
-                        {heldJob && (
-                          <span className="badge bg-amber-50 text-amber-800">
-                            Held: {heldJob.holdReason || "blocked"}
-                          </span>
-                        )}
+                      <div>
+                        <div className="font-semibold">{active.lead.name}</div>
+                        <div className="text-[11px] text-white/80">
+                          {active.lead.phone || "No phone"} · score {active.leadScore} ·{" "}
+                          {windowLabel(active.serviceWindowExpiresAt)}
+                          {heldJob ? ` · held: ${heldJob.holdReason}` : ""}
+                        </div>
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {active.status === "AI_ACTIVE" ? (
                         <button
-                          className="btn-secondary"
+                          className="rounded-md bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
                           disabled={busy}
                           onClick={() => action({ action: "takeover" })}
                         >
-                          Manual takeover
+                          Takeover
                         </button>
                       ) : (
                         <button
-                          className="btn-secondary"
+                          className="rounded-md bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
                           disabled={busy || active.status === "CLOSED"}
                           onClick={() => action({ action: "release_to_ai" })}
                         >
@@ -367,22 +435,22 @@ export default function WhatsAppPage() {
                         </button>
                       )}
                       <button
-                        className="btn-primary"
+                        className="rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-teal-900"
                         disabled={busy || active.status === "CLOSED" || !connection?.connected}
                         onClick={() => action({ action: "simulate_inbound" })}
                       >
-                        Simulate lead reply
+                        Simulate reply
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2 border-b border-[var(--line)] px-4 py-2">
+                  <div className="flex flex-wrap gap-1.5 border-b border-[var(--line)] bg-[var(--card)] px-3 py-2">
                     {INTENT_PRESETS.map((p) => (
                       <button
                         key={p.label}
                         type="button"
                         disabled={busy || active.status === "CLOSED" || !connection?.connected}
-                        className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-teal-50"
+                        className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-teal-50 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-teal-950"
                         onClick={() =>
                           action({ action: "simulate_inbound", content: p.content })
                         }
@@ -392,41 +460,59 @@ export default function WhatsAppPage() {
                     ))}
                   </div>
 
-                  <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-4">
-                    {active.messages.map((m) => (
-                      <div
-                        key={m.id}
-                        className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${
-                          m.direction === "outbound"
-                            ? "ml-auto bg-teal-700 text-white"
-                            : "bg-white text-slate-800 shadow-sm"
-                        }`}
-                      >
-                        <div className="mb-1 flex items-center justify-between gap-2 text-[10px] uppercase opacity-70">
-                          <span>{m.sender}</span>
-                          {m.deliveryStatus && (
-                            <span className="normal-case opacity-90">{m.deliveryStatus}</span>
-                          )}
+                  <div
+                    className="flex-1 space-y-2 overflow-y-auto px-3 py-4"
+                    style={{
+                      backgroundColor: "var(--wa-wallpaper)",
+                      backgroundImage:
+                        "url(\"data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23000000' fill-opacity='0.03'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E\")",
+                    }}
+                  >
+                    {active.messages.map((m) => {
+                      const outbound = m.direction === "outbound";
+                      return (
+                        <div
+                          key={m.id}
+                          className={`flex ${outbound ? "justify-end" : "justify-start"}`}
+                        >
+                          <div
+                            className="max-w-[85%] rounded-lg px-3 py-2 text-sm shadow-sm"
+                            style={{
+                              backgroundColor: outbound ? "var(--wa-out)" : "var(--wa-in)",
+                              color: "var(--ink)",
+                            }}
+                          >
+                            <div className="mb-0.5 text-[10px] font-semibold uppercase opacity-60">
+                              {m.sender}
+                            </div>
+                            <div className="whitespace-pre-wrap break-words">{m.content}</div>
+                            <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] opacity-60">
+                              <span>{formatTime(m.createdAt)}</span>
+                              {m.deliveryStatus && <span>· {m.deliveryStatus}</span>}
+                            </div>
+                          </div>
                         </div>
-                        {m.content}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
-                  <form onSubmit={sendOwner} className="flex gap-2 border-t border-[var(--line)] p-3">
+                  <form
+                    onSubmit={sendOwner}
+                    className="flex gap-2 border-t border-[var(--line)] bg-[#f0f2f5] p-3 dark:bg-[var(--card)]"
+                  >
                     <input
-                      className="input"
+                      className="input rounded-full"
                       placeholder={
                         active.status === "MANUAL"
-                          ? "Send owner message..."
-                          : "Take over to type, or use intent presets above"
+                          ? "Type a message"
+                          : "Take over to type, or use presets"
                       }
                       value={ownerMsg}
                       onChange={(e) => setOwnerMsg(e.target.value)}
                       disabled={active.status === "CLOSED"}
                     />
                     <button
-                      className="btn-primary"
+                      className="btn-primary rounded-full px-5"
                       disabled={
                         busy ||
                         !ownerMsg.trim() ||
@@ -443,35 +529,39 @@ export default function WhatsAppPage() {
 
             {active && (
               <div className="card p-4">
-                <div className="font-semibold text-teal-950">Intent & sentiment score</div>
-                <p className="mt-1 text-xs text-slate-500">
-                  FR-046 scoring · FR-085 Ready at ≥70 · FR-048 nurture jobs with gate recheck.
+                <div className="font-semibold text-teal-950 dark:text-teal-100">
+                  Intent & sentiment score
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Scoring stays in this column — denser WhatsApp chat above.
                 </p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="rounded-lg bg-teal-50 p-3">
-                    <div className="text-[11px] uppercase text-teal-700">Lead score</div>
-                    <div className="font-display text-2xl font-semibold text-teal-950">
+                  <div className="rounded-lg bg-teal-50 p-3 dark:bg-teal-950/40">
+                    <div className="text-[11px] uppercase text-teal-700 dark:text-teal-300">
+                      Lead score
+                    </div>
+                    <div className="font-display text-2xl font-semibold text-teal-950 dark:text-teal-100">
                       {lastScored?.leadScore ?? active.leadScore}
                       {lastScored && (
-                        <span className="ml-2 text-sm font-sans font-medium text-teal-700">
+                        <span className="ml-2 text-sm font-sans font-medium text-teal-700 dark:text-teal-300">
                           ({lastScored.leadScoreDelta >= 0 ? "+" : ""}
                           {lastScored.leadScoreDelta})
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-slate-50 p-3">
+                  <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-900/50">
                     <div className="text-[11px] uppercase text-slate-500">Intent</div>
-                    <div className="text-sm font-semibold text-slate-900">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                       {(displayIntent || "unknown").toString().replaceAll("_", " ")}
                     </div>
                     <div className="text-xs text-slate-500">
                       confidence {lastScored?.intentConfidence ?? active.intentConfidence}%
                     </div>
                   </div>
-                  <div className="rounded-lg bg-slate-50 p-3">
+                  <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-900/50">
                     <div className="text-[11px] uppercase text-slate-500">Sentiment</div>
-                    <div className="text-sm font-semibold capitalize text-slate-900">
+                    <div className="text-sm font-semibold capitalize text-slate-900 dark:text-slate-100">
                       {lastScored?.sentiment ?? active.sentiment}
                     </div>
                     <div className="text-xs text-slate-500">
@@ -481,21 +571,23 @@ export default function WhatsAppPage() {
                         "—"}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-slate-50 p-3">
+                  <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-900/50">
                     <div className="text-[11px] uppercase text-slate-500">Next follow-up</div>
-                    <div className="text-sm font-semibold text-slate-900">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                       {(lastScored?.followUpDelayHours ?? active.followUpDelayHours) === 0
                         ? "Escalate / stop now"
                         : `${lastScored?.followUpDelayHours ?? active.followUpDelayHours}h`}
                     </div>
                     {(lastScored?.escalateToOwner ?? active.escalateToOwner) && (
-                      <div className="text-xs font-medium text-orange-700">Escalate to owner</div>
+                      <div className="text-xs font-medium text-orange-700 dark:text-orange-300">
+                        Escalate to owner
+                      </div>
                     )}
                   </div>
                 </div>
 
                 {displayBreakdown && (
-                  <div className="mt-3 grid gap-2 text-xs text-slate-600 sm:grid-cols-3">
+                  <div className="mt-3 grid gap-2 text-xs text-slate-600 dark:text-slate-400 sm:grid-cols-3">
                     <div>
                       Intent contribution:{" "}
                       <span className="font-semibold">{displayBreakdown.intentContribution}</span>
@@ -521,7 +613,9 @@ export default function WhatsAppPage() {
                         <li
                           key={s.id}
                           className={`badge ${
-                            s.weight >= 0 ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-700"
+                            s.weight >= 0
+                              ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                              : "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300"
                           }`}
                         >
                           {s.label} ({s.weight >= 0 ? "+" : ""}

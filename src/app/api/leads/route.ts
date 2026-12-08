@@ -95,6 +95,36 @@ export async function GET(req: Request) {
       })),
     };
 
+    if (searchParams.get("format") === "csv") {
+      const header = ["name", "phone", "email", "campaign", "status", "score", "source", "category"];
+      const escape = (v: string | number | null | undefined) => {
+        const s = v == null ? "" : String(v);
+        return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+      };
+      const rows = leads.map((l) =>
+        [
+          l.name,
+          l.phone,
+          l.email,
+          l.campaign?.name || "",
+          l.status,
+          l.score,
+          l.source,
+          l.category,
+        ]
+          .map(escape)
+          .join(",")
+      );
+      const csv = [header.join(","), ...rows].join("\n");
+      return new Response(csv, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="campaignly-customers-${Date.now()}.csv"`,
+        },
+      });
+    }
+
     return jsonOk({ leads, analytics });
   } catch (error) {
     return handleApiError(error);
