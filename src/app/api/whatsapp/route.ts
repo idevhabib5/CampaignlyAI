@@ -9,7 +9,9 @@ import {
   DEMO_INBOUND_SAMPLES,
   connectWhatsApp,
   disconnectWhatsApp,
+  ensurePlatformWhatsAppInbox,
   getConnectionSnapshot,
+  getConfiguredDisplayNumber,
   handleInboundScored,
   processDueJobs,
   releaseToAi,
@@ -20,6 +22,15 @@ import {
 export async function GET() {
   try {
     const session = await requireSession();
+
+    // Shared Cloud number: keep platform inbox connected so anyone can message in.
+    await ensurePlatformWhatsAppInbox();
+    // Attach this logged-in user to the same number for inbox/send UI.
+    const existing = await getConnectionSnapshot(session.id);
+    if (existing.status !== "CONNECTED") {
+      await connectWhatsApp(session.id);
+    }
+
     const [conversations, connection, heldJobs] = await Promise.all([
       prisma.whatsAppConversation.findMany({
         where: { userId: session.id },
@@ -41,7 +52,12 @@ export async function GET() {
         take: 10,
       }),
     ]);
-    return jsonOk({ conversations, connection, heldJobs });
+    return jsonOk({
+      conversations,
+      connection,
+      heldJobs,
+      platformNumber: getConfiguredDisplayNumber(),
+    });
   } catch (error) {
     return handleApiError(error);
   }

@@ -108,6 +108,7 @@ function windowLabel(expiresAt?: string | null) {
 export default function WhatsAppPage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [connection, setConnection] = useState<Connection | null>(null);
+  const [platformNumber, setPlatformNumber] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -120,6 +121,7 @@ export default function WhatsAppPage() {
     const data = await res.json();
     setConversations(data.conversations || []);
     setConnection(data.connection || null);
+    setPlatformNumber(data.platformNumber || data.connection?.displayNumber || null);
     if (!activeId && data.conversations?.[0]) setActiveId(data.conversations[0].id);
     setLoading(false);
   }
@@ -262,8 +264,11 @@ export default function WhatsAppPage() {
       </div>
 
       <div className="mb-4 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">
-        Demo: simulate inbound replies, then <span className="font-semibold">Run follow-up jobs</span>{" "}
-        to tick nurture jobs (DB queue; mock BullMQ). Takeover cancels queued AI sends.
+        Shared Cloud number{" "}
+        <span className="font-semibold">{platformNumber || connection?.displayNumber || "—"}</span>
+        : anyone who WhatsApps this number is accepted into this inbox (auto-connect on). Use
+        presets to simulate, or <span className="font-semibold">Run follow-up jobs</span> for
+        nurture ticks. Takeover cancels queued AI sends.
       </div>
       {notice && (
         <div className="mb-4 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-800">{notice}</div>

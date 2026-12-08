@@ -73,7 +73,8 @@ export function WhatsAppIntegrationsCard() {
         <div>
           <h2 className="font-semibold text-teal-950">Integrations · WhatsApp</h2>
           <p className="mt-1 text-xs text-slate-500">
-            Connect or disconnect WhatsApp Cloud (FR-084). Mock Cloud API by default.
+            Shared Campaignly Cloud number — inbound from anyone is routed to the platform inbox.
+            Opening WhatsApp auto-connects when credentials are configured.
           </p>
         </div>
         <StatusBadge status={connection?.status || "DISCONNECTED"} />

@@ -20,6 +20,7 @@ import {
   getConfiguredWabaId,
   getFollowupTemplateLanguage,
   getFollowupTemplateName,
+  hasLiveWhatsAppCredentials,
   isMockWhatsAppEnabled,
   listMessageTemplates,
   normalizePhone,
@@ -58,6 +59,44 @@ export type EligibilityResult = {
 };
 
 const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Account that owns the shared Cloud number inbox (inbound from anyone). */
+export function getWhatsAppInboxUserEmail() {
+  return (process.env.WHATSAPP_INBOX_USER_EMAIL || "owner@fitstudio.demo").trim().toLowerCase();
+}
+
+export async function resolvePlatformInboxUserId(): Promise<string | null> {
+  const email = getWhatsAppInboxUserEmail();
+  const byEmail = await prisma.user.findUnique({ where: { email } });
+  if (byEmail) return byEmail.id;
+
+  const owner = await prisma.user.findFirst({
+    where: { role: "OWNER" },
+    orderBy: { createdAt: "asc" },
+  });
+  return owner?.id ?? null;
+}
+
+/**
+ * Ensure the platform WhatsApp number is connected to the inbox account
+ * so anyone messaging +display number is accepted and routed.
+ */
+export async function ensurePlatformWhatsAppInbox() {
+  const userId = await resolvePlatformInboxUserId();
+  if (!userId) {
+    return { ok: false as const, error: "inbox_user_missing" };
+  }
+  if (!isLiveWhatsAppCloudEnabled() && isMockWhatsAppEnabled()) {
+    // Demo/mock: still attach mock connection so product path works
+    const { snapshot } = await connectWhatsApp(userId);
+    return { ok: true as const, userId, snapshot };
+  }
+  if (!hasLiveWhatsAppCredentials() && !isMockWhatsAppEnabled()) {
+    return { ok: false as const, error: "credentials_missing" };
+  }
+  const { snapshot } = await connectWhatsApp(userId);
+  return { ok: true as const, userId, snapshot };
+}
 
 export async function getConnectionSnapshot(userId: string): Promise<WhatsAppConnectionSnapshot> {
   const row = await prisma.whatsAppConnection.findUnique({ where: { userId } });
@@ -772,8 +811,24 @@ export async function handleInboundScored(params: {
 }
 
 export async function findUserIdByPhoneNumberId(phoneNumberId: string) {
+  const configured = getConfiguredPhoneNumberId();
+  // Prefer the designated platform inbox when this is our shared Cloud number
+  if (phoneNumberId === configured || !phoneNumberId) {
+    const ensured = await ensurePlatformWhatsAppInbox();
+    if (ensured.ok) return ensured.userId;
+  }
+
+  const inboxId = await resolvePlatformInboxUserId();
+  if (inboxId) {
+    const inboxConn = await prisma.whatsAppConnection.findFirst({
+      where: { userId: inboxId, phoneNumberId, status: "CONNECTED" },
+    });
+    if (inboxConn) return inboxId;
+  }
+
   const row = await prisma.whatsAppConnection.findFirst({
     where: { phoneNumberId, status: "CONNECTED" },
+    orderBy: { connectedAt: "asc" },
   });
   return row?.userId ?? null;
 }
@@ -784,6 +839,17 @@ export async function findConversationByInboundPhone(userId: string, fromPhone: 
     include: { conversation: true },
   });
   const match = leads.find((l) => phonesMatch(l.phone, fromPhone));
+  return match?.conversation ?? null;
+}
+
+/** Match an existing thread for this WhatsApp sender across the platform inbox. */
+export async function findConversationByInboundPhoneGlobal(fromPhone: string) {
+  const leads = await prisma.lead.findMany({
+    where: { phone: { not: null }, conversation: { isNot: null } },
+    include: { conversation: true },
+    take: 500,
+  });
+  const match = leads.find((l) => phonesMatch(l.phone, fromPhone) && l.conversation);
   return match?.conversation ?? null;
 }
 
@@ -855,9 +921,17 @@ async function handleWebhookMessage(
   msg: ParsedInboundMessage,
   handled: Array<{ providerMessageId: string; result: string }>
 ) {
-  const userId = msg.phoneNumberId
-    ? await findUserIdByPhoneNumberId(msg.phoneNumberId)
-    : null;
+  // Shared Cloud number: always ensure platform inbox is connected, then route by lead phone.
+  const existingGlobal = await findConversationByInboundPhoneGlobal(msg.from);
+  let userId =
+    existingGlobal?.userId ||
+    (msg.phoneNumberId ? await findUserIdByPhoneNumberId(msg.phoneNumberId) : null);
+
+  if (!userId) {
+    const ensured = await ensurePlatformWhatsAppInbox();
+    userId = ensured.ok ? ensured.userId : null;
+  }
+
   if (!userId) {
     handled.push({ providerMessageId: msg.providerMessageId, result: "user_not_found" });
     return;
@@ -874,7 +948,8 @@ async function handleWebhookMessage(
     return;
   }
 
-  let conversation = await findConversationByInboundPhone(userId, msg.from);
+  let conversation =
+    existingGlobal || (await findConversationByInboundPhone(userId, msg.from));
   if (!conversation) {
     const lead = await prisma.lead.create({
       data: {
@@ -897,7 +972,7 @@ async function handleWebhookMessage(
   }
 
   const result = await handleInboundScored({
-    userId,
+    userId: conversation.userId,
     conversationId: conversation.id,
     inboundText: msg.text,
     providerMessageId: msg.providerMessageId,
