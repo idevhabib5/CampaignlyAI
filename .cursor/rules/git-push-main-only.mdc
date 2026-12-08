@@ -1,0 +1,11 @@
+---
+description: Always push to main; never push to master
+alwaysApply: true
+---
+
+# Git push branch
+
+- Default working branch is `main`.
+- When pushing, use `origin main` only (`git push -u origin HEAD:main` or `git push origin main`).
+- **Never** push to `master` (`git push origin master` / `HEAD:master` is forbidden unless the user explicitly overrides this rule in that message).
+- Prefer checking out / tracking `origin/main` for commits and PRs.
