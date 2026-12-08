@@ -44,7 +44,7 @@ export function hasWhatsAppAppSecret() {
   return Boolean(env("WHATSAPP_APP_SECRET"));
 }
 
-export function useLiveWhatsAppCloud() {
+export function isLiveWhatsAppCloudEnabled() {
   return !isMockWhatsAppEnabled() && hasLiveWhatsAppCredentials();
 }
 
@@ -72,7 +72,7 @@ function mockMessageId(prefix: string) {
 export function verifyWebhookSignature(rawBody: string, signatureHeader: string | null): boolean {
   const secret = env("WHATSAPP_APP_SECRET") || "mock_whatsapp_app_secret";
 
-  if (isMockWhatsAppEnabled() && !useLiveWhatsAppCloud()) {
+  if (isMockWhatsAppEnabled() && !isLiveWhatsAppCloudEnabled()) {
     if (!signatureHeader) return true;
     if (signatureHeader === "sha256=mock" || signatureHeader.startsWith("sha256=mock_")) return true;
   }
@@ -98,7 +98,7 @@ export async function sendCloudText(params: {
   body: string;
   phoneNumberId?: string;
 }): Promise<CloudSendResult> {
-  if (!useLiveWhatsAppCloud()) {
+  if (!isLiveWhatsAppCloudEnabled()) {
     return {
       providerMessageId: mockMessageId("wamid.mock"),
       deliveryStatus: "sent",
@@ -149,7 +149,7 @@ export async function sendCloudTemplate(params: {
   bodyParams?: string[];
   phoneNumberId?: string;
 }): Promise<CloudSendResult> {
-  if (!useLiveWhatsAppCloud()) {
+  if (!isLiveWhatsAppCloudEnabled()) {
     return {
       providerMessageId: mockMessageId("wamid.tpl"),
       deliveryStatus: "sent",

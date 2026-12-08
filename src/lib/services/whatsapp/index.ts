@@ -23,7 +23,7 @@ import {
   phonesMatch,
   sendCloudTemplate,
   sendCloudText,
-  useLiveWhatsAppCloud,
+  isLiveWhatsAppCloudEnabled,
   verifyWebhookSignature,
   type ParsedInboundMessage,
 } from "./cloud";
@@ -64,7 +64,7 @@ export async function getConnectionSnapshot(userId: string): Promise<WhatsAppCon
     tokenPreview: row?.tokenPreview ?? null,
     templatesReady: row?.templatesReady ?? false,
     mockMode: isMockWhatsAppEnabled(),
-    liveCloud: useLiveWhatsAppCloud(),
+    liveCloud: isLiveWhatsAppCloudEnabled(),
   };
 }
 
@@ -72,7 +72,7 @@ export async function connectWhatsApp(userId: string) {
   const phoneNumberId = getConfiguredPhoneNumberId();
   const displayNumber = getConfiguredDisplayNumber();
   const wabaId = getConfiguredWabaId();
-  const tokenPreview = useLiveWhatsAppCloud()
+  const tokenPreview = isLiveWhatsAppCloudEnabled()
     ? `${(process.env.WHATSAPP_TOKEN || "").slice(0, 8)}…`
     : "EAAG...mock_wa_token";
 
