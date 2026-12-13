@@ -2,13 +2,23 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BRAND_TONES, COMMUNICATION_STYLES, INDUSTRIES, parseJson } from "@/lib/utils";
+import {
+  BRAND_FONTS,
+  BRAND_TONES,
+  COMMUNICATION_STYLES,
+  INDUSTRIES,
+  parseJson,
+} from "@/lib/utils";
+import { LocationSearchInput } from "@/components/onboarding/location-search-input";
+import { LogoUploadField } from "@/components/onboarding/logo-upload-field";
 
 type Business = {
   businessName: string;
   industry: string;
+  industryOther?: string | null;
   category: string | null;
   brandTone: string;
+  brandFont?: string | null;
   communicationStyle: string;
   targetAudience: string | null;
   website: string | null;
@@ -38,11 +48,16 @@ export function BusinessProfileForm({
 }) {
   const router = useRouter();
   const colors = parseJson<{ primary?: string; secondary?: string }>(initial?.brandColors, {});
+  const [colorsTouched, setColorsTouched] = useState(
+    Boolean(colors.primary || colors.secondary)
+  );
   const [form, setForm] = useState({
     businessName: initial?.businessName || "",
     industry: initial?.industry || "Fitness",
+    industryOther: initial?.industryOther || "",
     category: initial?.category || "",
     brandTone: initial?.brandTone || "professional",
+    brandFont: initial?.brandFont || "system",
     communicationStyle: initial?.communicationStyle || "friendly",
     targetAudience: initial?.targetAudience || "",
     website: initial?.website || "",
@@ -60,6 +75,14 @@ export function BusinessProfileForm({
   const [error, setError] = useState("");
 
   async function submit(refreshRecommendations: boolean) {
+    if (form.businessName.trim().length < 2) {
+      setError("Business name is required.");
+      return;
+    }
+    if (form.industry === "Other" && !form.industryOther.trim()) {
+      setError("Describe your industry when selecting Other.");
+      return;
+    }
     setSaving(true);
     setError("");
     setMessage("");
@@ -68,7 +91,17 @@ export function BusinessProfileForm({
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...form,
+          businessName: form.businessName,
+          industry: form.industry,
+          industryOther: form.industryOther || undefined,
+          category: form.category,
+          brandTone: form.brandTone,
+          brandFont: form.brandFont,
+          communicationStyle: form.communicationStyle,
+          targetAudience: form.targetAudience,
+          website: form.website,
+          location: form.location,
+          services: form.services,
           brandColors: JSON.stringify({
             primary: form.primaryColor,
             secondary: form.secondaryColor,
@@ -153,7 +186,18 @@ export function BusinessProfileForm({
           />
         </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      {form.industry === "Other" && (
+        <div>
+          <label className="label">Describe your industry</label>
+          <input
+            className="input"
+            required
+            value={form.industryOther}
+            onChange={(e) => setForm({ ...form, industryOther: e.target.value })}
+          />
+        </div>
+      )}
+      <div className="grid gap-3 sm:grid-cols-3">
         <div>
           <label className="label">Brand tone</label>
           <select
@@ -182,6 +226,20 @@ export function BusinessProfileForm({
             ))}
           </select>
         </div>
+        <div>
+          <label className="label">Brand font</label>
+          <select
+            className="input"
+            value={form.brandFont}
+            onChange={(e) => setForm({ ...form, brandFont: e.target.value })}
+          >
+            {BRAND_FONTS.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <div>
         <label className="label">Target audience</label>
@@ -200,14 +258,10 @@ export function BusinessProfileForm({
         />
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label className="label">Location</label>
-          <input
-            className="input"
-            value={form.location}
-            onChange={(e) => setForm({ ...form, location: e.target.value })}
-          />
-        </div>
+        <LocationSearchInput
+          value={form.location}
+          onChange={(location) => setForm({ ...form, location })}
+        />
         <div>
           <label className="label">Website</label>
           <input
@@ -217,6 +271,21 @@ export function BusinessProfileForm({
           />
         </div>
       </div>
+
+      <LogoUploadField
+        logoUrl={form.logoUrl}
+        colorsLocked={colorsTouched}
+        onLogoChange={(url) => setForm((f) => ({ ...f, logoUrl: url }))}
+        onColorsFromLogo={(c) => {
+          setForm((f) => ({
+            ...f,
+            primaryColor: c.primary,
+            secondaryColor: c.secondary,
+          }));
+          setColorsTouched(true);
+        }}
+      />
+
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="label">Primary color</label>
@@ -225,12 +294,18 @@ export function BusinessProfileForm({
               type="color"
               className="h-11 w-14 rounded border border-[var(--line)]"
               value={form.primaryColor}
-              onChange={(e) => setForm({ ...form, primaryColor: e.target.value })}
+              onChange={(e) => {
+                setColorsTouched(true);
+                setForm({ ...form, primaryColor: e.target.value });
+              }}
             />
             <input
               className="input"
               value={form.primaryColor}
-              onChange={(e) => setForm({ ...form, primaryColor: e.target.value })}
+              onChange={(e) => {
+                setColorsTouched(true);
+                setForm({ ...form, primaryColor: e.target.value });
+              }}
             />
           </div>
         </div>
@@ -241,23 +316,21 @@ export function BusinessProfileForm({
               type="color"
               className="h-11 w-14 rounded border border-[var(--line)]"
               value={form.secondaryColor}
-              onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
+              onChange={(e) => {
+                setColorsTouched(true);
+                setForm({ ...form, secondaryColor: e.target.value });
+              }}
             />
             <input
               className="input"
               value={form.secondaryColor}
-              onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
+              onChange={(e) => {
+                setColorsTouched(true);
+                setForm({ ...form, secondaryColor: e.target.value });
+              }}
             />
           </div>
         </div>
-      </div>
-      <div>
-        <label className="label">Logo URL</label>
-        <input
-          className="input"
-          value={form.logoUrl}
-          onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
-        />
       </div>
 
       {recs && (
@@ -265,11 +338,28 @@ export function BusinessProfileForm({
           <div className="font-semibold">Stored AI recommendations</div>
           <ul className="mt-1 list-disc space-y-1 pl-5 text-teal-900/80">
             {recs.suggestedAudience && <li>{recs.suggestedAudience}</li>}
+            {recs.suggestedTone && <li>Tone: {recs.suggestedTone}</li>}
             {recs.suggestedBudget && <li>Budget ${recs.suggestedBudget}/day</li>}
             {recs.tips?.slice(0, 3).map((t) => (
               <li key={t}>{t}</li>
             ))}
           </ul>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-secondary text-xs"
+              onClick={() =>
+                setForm((prev) => ({
+                  ...prev,
+                  targetAudience: recs.suggestedAudience || prev.targetAudience,
+                  brandTone: recs.suggestedTone || prev.brandTone,
+                  category: recs.suggestedCategory || prev.category,
+                }))
+              }
+            >
+              Accept into form
+            </button>
+          </div>
           {recs.source && (
             <p className="mt-2 text-xs text-teal-800/70">
               Source: {recs.source}

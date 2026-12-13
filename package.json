@@ -15,6 +15,7 @@
     "setup": "prisma db push && tsx prisma/seed.ts",
     "test:whatsapp-engine": "tsx --test src/lib/services/whatsapp/engine/engine.test.ts",
     "test:ads": "tsx --test src/lib/services/ads/ads.test.ts src/lib/services/ads/ads-api.test.ts",
+    "test:onboarding": "tsx --test src/lib/services/onboarding/brand-colors.test.ts src/lib/services/onboarding/onboarding-validation.test.ts",
     "probe:ads-research": "tsx scripts/probe-ads-research.mjs"
   },
   "dependencies": {

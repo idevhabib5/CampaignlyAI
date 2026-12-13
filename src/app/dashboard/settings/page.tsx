@@ -64,8 +64,10 @@ export default async function SettingsPage() {
               ? {
                   businessName: user.business.businessName,
                   industry: user.business.industry,
+                  industryOther: user.business.industryOther,
                   category: user.business.category,
                   brandTone: user.business.brandTone,
+                  brandFont: user.business.brandFont,
                   communicationStyle: user.business.communicationStyle,
                   targetAudience: user.business.targetAudience,
                   website: user.business.website,

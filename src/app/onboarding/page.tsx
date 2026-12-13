@@ -11,6 +11,8 @@ import {
   INDUSTRIES,
   parseJson,
 } from "@/lib/utils";
+import { LocationSearchInput } from "@/components/onboarding/location-search-input";
+import { LogoUploadField } from "@/components/onboarding/logo-upload-field";
 
 type Business = {
   businessName: string;
@@ -42,6 +44,8 @@ type Recs = {
 };
 
 const TOTAL_STEPS = 4;
+const DEFAULT_PRIMARY = "#0F766E";
+const DEFAULT_SECONDARY = "#F97316";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -51,6 +55,14 @@ export default function OnboardingPage() {
   const [error, setError] = useState("");
   const [aiMode, setAiMode] = useState<"loading" | "live" | "mock_or_unconfigured">("loading");
   const [providers, setProviders] = useState<{ gemini?: boolean; groq?: boolean }>({});
+  const [colorsTouched, setColorsTouched] = useState(false);
+  const [recsDismissed, setRecsDismissed] = useState(false);
+  const [recsEditing, setRecsEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState({
+    suggestedAudience: "",
+    suggestedTone: "",
+    suggestedCategory: "",
+  });
   const [form, setForm] = useState({
     businessName: "",
     industry: "Fitness",
@@ -63,8 +75,8 @@ export default function OnboardingPage() {
     website: "",
     location: "",
     services: "",
-    primaryColor: "#0F766E",
-    secondaryColor: "#F97316",
+    primaryColor: DEFAULT_PRIMARY,
+    secondaryColor: DEFAULT_SECONDARY,
     logoUrl: "",
   });
   const [recs, setRecs] = useState<Recs | null>(null);
@@ -92,10 +104,11 @@ export default function OnboardingPage() {
             website: b.website || "",
             location: b.location || "",
             services: b.services || "",
-            primaryColor: colors.primary || "#0F766E",
-            secondaryColor: colors.secondary || "#F97316",
+            primaryColor: colors.primary || DEFAULT_PRIMARY,
+            secondaryColor: colors.secondary || DEFAULT_SECONDARY,
             logoUrl: b.logoUrl || "",
           });
+          if (colors.primary || colors.secondary) setColorsTouched(true);
           setRecs(parseJson(b.aiRecommendations, null));
         }
       })
@@ -110,11 +123,37 @@ export default function OnboardingPage() {
     });
   }
 
+  function validateClient(forStep: number, complete = false): string | null {
+    if (forStep >= 1 || complete) {
+      if (form.businessName.trim().length < 2) return "Enter a business name (min 2 characters).";
+      if (!form.industry) return "Select an industry.";
+      if (form.industry === "Other" && !form.industryOther.trim()) {
+        return "Describe your industry when selecting Other.";
+      }
+      if (!form.category.trim()) return "Enter a service category.";
+    }
+    if (forStep >= 3 || complete) {
+      if (!form.targetAudience.trim()) return "Describe your target audience.";
+      if (!form.location.trim()) return "Enter or search a location.";
+      if (!form.services.trim()) return "Describe your services or offer.";
+    }
+    return null;
+  }
+
   async function save(opts: {
     nextStep: number;
     complete?: boolean;
     refreshRecommendations?: boolean;
   }) {
+    // Validate current step before advancing or completing; allow back without extra checks
+    if (opts.nextStep > step || opts.complete || opts.refreshRecommendations) {
+      const err = validateClient(opts.complete ? TOTAL_STEPS : step, opts.complete);
+      if (err) {
+        setError(err);
+        return;
+      }
+    }
+
     setSaving(true);
     setError("");
     try {
@@ -143,6 +182,8 @@ export default function OnboardingPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Save failed");
       setRecs(parseJson(data.business?.aiRecommendations, null));
+      setRecsDismissed(false);
+      setRecsEditing(false);
       if (opts.complete) {
         router.push("/dashboard");
         router.refresh();
@@ -175,7 +216,19 @@ export default function OnboardingPage() {
   }
 
   async function regenerate() {
+    setRecsDismissed(false);
     await save({ nextStep: step, refreshRecommendations: true });
+  }
+
+  function acceptRecommendations(source: Recs | typeof editDraft) {
+    setForm((prev) => ({
+      ...prev,
+      targetAudience: source.suggestedAudience?.trim() || prev.targetAudience,
+      brandTone: source.suggestedTone?.trim() || prev.brandTone,
+      category: source.suggestedCategory?.trim() || prev.category,
+    }));
+    setRecsEditing(false);
+    setRecsDismissed(false);
   }
 
   if (loading) {
@@ -328,6 +381,21 @@ export default function OnboardingPage() {
                   </select>
                 </div>
               </div>
+
+              <LogoUploadField
+                logoUrl={form.logoUrl}
+                colorsLocked={colorsTouched}
+                onLogoChange={(url) => setForm((f) => ({ ...f, logoUrl: url }))}
+                onColorsFromLogo={(colors) => {
+                  setForm((f) => ({
+                    ...f,
+                    primaryColor: colors.primary,
+                    secondaryColor: colors.secondary,
+                  }));
+                  setColorsTouched(true);
+                }}
+              />
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="label">Primary brand color</label>
@@ -336,12 +404,18 @@ export default function OnboardingPage() {
                       type="color"
                       className="h-11 w-14 cursor-pointer rounded border border-[var(--line)]"
                       value={form.primaryColor}
-                      onChange={(e) => setForm({ ...form, primaryColor: e.target.value })}
+                      onChange={(e) => {
+                        setColorsTouched(true);
+                        setForm({ ...form, primaryColor: e.target.value });
+                      }}
                     />
                     <input
                       className="input"
                       value={form.primaryColor}
-                      onChange={(e) => setForm({ ...form, primaryColor: e.target.value })}
+                      onChange={(e) => {
+                        setColorsTouched(true);
+                        setForm({ ...form, primaryColor: e.target.value });
+                      }}
                     />
                   </div>
                 </div>
@@ -352,24 +426,21 @@ export default function OnboardingPage() {
                       type="color"
                       className="h-11 w-14 cursor-pointer rounded border border-[var(--line)]"
                       value={form.secondaryColor}
-                      onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
+                      onChange={(e) => {
+                        setColorsTouched(true);
+                        setForm({ ...form, secondaryColor: e.target.value });
+                      }}
                     />
                     <input
                       className="input"
                       value={form.secondaryColor}
-                      onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
+                      onChange={(e) => {
+                        setColorsTouched(true);
+                        setForm({ ...form, secondaryColor: e.target.value });
+                      }}
                     />
                   </div>
                 </div>
-              </div>
-              <div>
-                <label className="label">Logo URL (optional)</label>
-                <input
-                  className="input"
-                  placeholder="https://..."
-                  value={form.logoUrl}
-                  onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
-                />
               </div>
             </>
           )}
@@ -387,16 +458,11 @@ export default function OnboardingPage() {
                   onChange={(e) => setForm({ ...form, targetAudience: e.target.value })}
                 />
               </div>
-              <div>
-                <label className="label">Location</label>
-                <input
-                  className="input"
-                  required
-                  placeholder="City, State"
-                  value={form.location}
-                  onChange={(e) => setForm({ ...form, location: e.target.value })}
-                />
-              </div>
+              <LocationSearchInput
+                value={form.location}
+                required
+                onChange={(location) => setForm({ ...form, location })}
+              />
               <div>
                 <label className="label">Services / offers</label>
                 <textarea
@@ -443,45 +509,167 @@ export default function OnboardingPage() {
                     className="inline-block h-5 w-5 rounded"
                     style={{ background: form.secondaryColor }}
                   />
-                  <span className="text-xs text-slate-500">Brand colors saved for media/ads</span>
+                  {form.logoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={form.logoUrl}
+                      alt=""
+                      className="h-8 w-8 rounded border border-[var(--line)] object-contain"
+                    />
+                  ) : null}
+                  <span className="text-xs text-slate-500">Brand colors / logo for media & ads</span>
                 </div>
               </div>
-              <div className="rounded-xl bg-teal-50 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-semibold text-teal-900">AI recommendations</div>
+
+              {!recsDismissed && (
+                <div className="rounded-xl bg-teal-50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-semibold text-teal-900">AI recommendations</div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="btn-secondary text-xs"
+                        disabled={saving}
+                        onClick={regenerate}
+                      >
+                        Regenerate
+                      </button>
+                      {recs && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-secondary text-xs"
+                            onClick={() => {
+                              setEditDraft({
+                                suggestedAudience: recs.suggestedAudience || "",
+                                suggestedTone: recs.suggestedTone || form.brandTone,
+                                suggestedCategory: recs.suggestedCategory || form.category,
+                              });
+                              setRecsEditing(true);
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-primary text-xs"
+                            onClick={() => acceptRecommendations(recs)}
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary text-xs"
+                            onClick={() => {
+                              setRecsDismissed(true);
+                              setRecsEditing(false);
+                            }}
+                          >
+                            Dismiss
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] text-teal-800/80">
+                    Accept fills audience / tone / category into your profile. Dismiss keeps your
+                    current text unchanged.
+                  </p>
+
+                  {recsEditing ? (
+                    <div className="mt-3 space-y-3">
+                      <div>
+                        <label className="label">Suggested audience</label>
+                        <textarea
+                          className="input min-h-[70px]"
+                          value={editDraft.suggestedAudience}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, suggestedAudience: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="label">Suggested tone</label>
+                          <select
+                            className="input"
+                            value={editDraft.suggestedTone}
+                            onChange={(e) =>
+                              setEditDraft({ ...editDraft, suggestedTone: e.target.value })
+                            }
+                          >
+                            {BRAND_TONES.map((t) => (
+                              <option key={t.value} value={t.value}>
+                                {t.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="label">Suggested category</label>
+                          <input
+                            className="input"
+                            value={editDraft.suggestedCategory}
+                            onChange={(e) =>
+                              setEditDraft({ ...editDraft, suggestedCategory: e.target.value })
+                            }
+                          />
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          className="btn-primary text-xs"
+                          onClick={() => acceptRecommendations(editDraft)}
+                        >
+                          Apply edits
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary text-xs"
+                          onClick={() => setRecsEditing(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : recs ? (
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-teal-900/80">
+                      {recs.suggestedAudience && <li>Audience: {recs.suggestedAudience}</li>}
+                      {recs.suggestedTone && <li>Suggested tone: {recs.suggestedTone}</li>}
+                      {recs.suggestedBudget && (
+                        <li>Suggested daily budget: ${recs.suggestedBudget}</li>
+                      )}
+                      {recs.suggestedCategory && <li>Category: {recs.suggestedCategory}</li>}
+                      {recs.tips?.map((t) => (
+                        <li key={t}>{t}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-2 text-sm text-teal-800">
+                      Generating tips for your first Meta campaign…
+                    </p>
+                  )}
+                  {recs?.source && (
+                    <p className="mt-3 text-xs text-teal-800/70">
+                      Source: {recs.source}
+                      {recs.model ? ` (${recs.model})` : ""}
+                    </p>
+                  )}
+                </div>
+              )}
+              {recsDismissed && (
+                <div className="rounded-xl border border-dashed border-teal-200 p-4 text-sm text-slate-600">
+                  Recommendations dismissed — your entered values were kept.{" "}
                   <button
                     type="button"
-                    className="btn-secondary text-xs"
-                    disabled={saving}
-                    onClick={regenerate}
+                    className="font-semibold text-teal-700 underline"
+                    onClick={() => setRecsDismissed(false)}
                   >
-                    Regenerate
+                    Show again
                   </button>
                 </div>
-                {recs ? (
-                  <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-teal-900/80">
-                    {recs.suggestedAudience && <li>Audience: {recs.suggestedAudience}</li>}
-                    {recs.suggestedTone && <li>Suggested tone: {recs.suggestedTone}</li>}
-                    {recs.suggestedBudget && (
-                      <li>Suggested daily budget: ${recs.suggestedBudget}</li>
-                    )}
-                    {recs.suggestedCategory && <li>Category: {recs.suggestedCategory}</li>}
-                    {recs.tips?.map((t) => (
-                      <li key={t}>{t}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-2 text-sm text-teal-800">
-                    Generating tips for your first Meta campaign…
-                  </p>
-                )}
-                {recs?.source && (
-                  <p className="mt-3 text-xs text-teal-800/70">
-                    Source: {recs.source}
-                    {recs.model ? ` (${recs.model})` : ""}
-                  </p>
-                )}
-              </div>
+              )}
             </div>
           )}
 
