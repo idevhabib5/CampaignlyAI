@@ -75,6 +75,7 @@ export async function enqueueNurtureJob(params: {
         type: "lead",
         title: "Follow-up limit reached",
         message: `Conversation hit ${MAX_NURTURE_ATTEMPTS} follow-ups — human review required.`,
+        href: "/dashboard/whatsapp",
       },
     }).catch(() => undefined);
 
@@ -382,6 +383,7 @@ export async function processInboundForConversation(params: {
         type: "lead",
         title: "Lead opted out",
         message: `${conversation.lead.name} rejected follow-ups. Conversation closed.`,
+        href: "/dashboard/leads",
       },
     });
   } else {
@@ -570,6 +572,7 @@ export async function runNurtureTick(userId: string) {
       type: "jobs",
       title: "Follow-up jobs ran",
       message: `Nurture tick processed ${processed} WhatsApp follow-up(s).`,
+      href: "/dashboard/whatsapp",
     },
   });
 

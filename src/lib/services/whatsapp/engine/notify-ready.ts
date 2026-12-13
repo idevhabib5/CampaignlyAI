@@ -32,6 +32,7 @@ export async function notifyReadyIfNeeded(params: {
       type: "conversion_ready",
       title: "Lead ready to convert",
       message: `${params.leadName} scored ${params.leadScore} with intent “${params.intentLabel}”. Take over in WhatsApp.`,
+      href: "/dashboard/whatsapp",
     },
   });
 

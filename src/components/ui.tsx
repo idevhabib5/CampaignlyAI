@@ -21,7 +21,6 @@ import {
   ImageIcon,
   CreditCard,
   Settings,
-  Bell,
   LogOut,
   Link2,
   Shield,
@@ -30,6 +29,8 @@ import {
   BookOpen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { NotificationBell } from "@/components/notification-bell";
+
 
 type DashboardUser = { name: string; email: string; role: string; businessName?: string | null };
 
@@ -196,7 +197,7 @@ export function DashboardShell({
           <aside
             className={cn(
               "sticky top-2 hidden h-[calc(100vh-1rem)] shrink-0 flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-white/95 shadow-sm transition-[width] duration-200 md:flex",
-              collapsed ? "ml-2 mr-1 w-[4.5rem] p-3" : "ml-2 mr-1 w-64 p-4"
+              collapsed ? "ml-2 mr-2 w-[4.5rem] p-3 pb-4" : "ml-2 mr-3 w-64 p-4 pb-5"
             )}
           >
             <Link
@@ -216,7 +217,7 @@ export function DashboardShell({
                 {user.businessName || (user.role === "ADMIN" ? "Platform Admin" : "Business workspace")}
               </p>
             )}
-            <nav className="mt-8 flex flex-1 flex-col gap-1">
+            <nav className="mt-8 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
               {user.role === "ADMIN" && (
                 <Link
                   href="/admin"
@@ -253,17 +254,24 @@ export function DashboardShell({
                 );
               })}
             </nav>
-            <button
-              onClick={logout}
-              title="Log out"
+            <div
               className={cn(
-                "btn-secondary mt-4 w-full",
-                collapsed ? "justify-center px-2" : "justify-start"
+                "mt-3 shrink-0 border-t border-[var(--line)] pt-3",
+                collapsed && "pt-3"
               )}
             >
-              <LogOut className="h-4 w-4 shrink-0" />
-              {!collapsed && "Log out"}
-            </button>
+              <button
+                onClick={logout}
+                title="Log out"
+                className={cn(
+                  "btn-secondary w-full",
+                  collapsed ? "justify-center px-2" : "justify-start"
+                )}
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                {!collapsed && "Log out"}
+              </button>
+            </div>
           </aside>
 
           <div className="flex min-w-0 flex-1 flex-col">
@@ -296,12 +304,7 @@ export function DashboardShell({
                     >
                       <LayoutDashboard className="h-5 w-5" />
                     </Link>
-                    <Link
-                      href="/dashboard/settings"
-                      className="relative rounded-full p-2 text-white/90 hover:bg-white/15"
-                    >
-                      <Bell className="h-5 w-5" />
-                    </Link>
+                    <NotificationBell />
                     <ProfileMenu user={user} logout={logout} variant="brand" />
                   </div>
                 </header>

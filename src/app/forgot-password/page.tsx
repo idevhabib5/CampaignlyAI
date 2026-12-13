@@ -5,7 +5,7 @@ import { FormEvent, useState } from "react";
 import { MarketingNav } from "@/components/marketing-shell";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("owner@fitstudio.demo");
+  const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [resetLink, setResetLink] = useState<string | null>(null);
@@ -16,6 +16,7 @@ export default function ForgotPasswordPage() {
     setLoading(true);
     setError("");
     setResetLink(null);
+    setMessage("");
     try {
       const res = await fetch("/api/auth", {
         method: "POST",
@@ -24,8 +25,9 @@ export default function ForgotPasswordPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Request failed");
-      setMessage(data.message || "Reset ready");
-      setResetLink(data.resetLink || null);
+      setMessage(data.message || "Check your email for a password reset link.");
+      // Dev-only fallback when Resend is not configured
+      if (data.resetLink) setResetLink(data.resetLink);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
     } finally {
@@ -39,7 +41,7 @@ export default function ForgotPasswordPage() {
       <div className="mx-auto max-w-md px-4 py-16">
         <h1 className="font-display text-3xl font-semibold text-teal-950">Reset password</h1>
         <p className="mt-2 text-sm text-slate-600">
-          Demo flow: we show the reset link in-app instead of sending email.
+          Enter your account email and we will send a one-time reset link.
         </p>
         <form onSubmit={onSubmit} className="card mt-8 space-y-4 p-6">
           {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
@@ -60,20 +62,21 @@ export default function ForgotPasswordPage() {
             />
           </div>
           <button className="btn-primary w-full" disabled={loading}>
-            {loading ? "Generating..." : "Request reset link"}
+            {loading ? "Sending..." : "Send reset link"}
           </button>
           {resetLink && (
-            <div className="rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm">
-              <div className="font-semibold text-teal-950">Demo reset link</div>
-              <Link href={resetLink} className="mt-2 block break-all text-teal-700 underline">
+            <div className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+              <div className="font-semibold">Local development fallback</div>
+              <p className="mt-1">Resend is not configured — use this link:</p>
+              <a href={resetLink} className="mt-2 block break-all font-medium text-teal-800 underline">
                 {resetLink}
-              </Link>
+              </a>
             </div>
           )}
         </form>
-        <p className="mt-4 text-center text-sm">
+        <p className="mt-4 text-center text-sm text-slate-600">
           <Link href="/login" className="font-semibold text-teal-700">
-            Back to login
+            Back to sign in
           </Link>
         </p>
       </div>

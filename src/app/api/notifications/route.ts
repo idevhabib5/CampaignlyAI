@@ -9,12 +9,17 @@ import { z } from "zod";
 export async function GET() {
   try {
     const session = await requireSession();
-    const notifications = await prisma.notification.findMany({
-      where: { userId: session.id },
-      orderBy: { createdAt: "desc" },
-      take: 30,
-    });
-    return jsonOk({ notifications });
+    const [notifications, unreadCount] = await Promise.all([
+      prisma.notification.findMany({
+        where: { userId: session.id },
+        orderBy: { createdAt: "desc" },
+        take: 30,
+      }),
+      prisma.notification.count({
+        where: { userId: session.id, read: false },
+      }),
+    ]);
+    return jsonOk({ notifications, unreadCount });
   } catch (error) {
     return handleApiError(error);
   }

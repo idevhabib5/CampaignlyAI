@@ -9,10 +9,16 @@ import {
   assertPasswordPolicy,
   createSessionToken,
   hashPassword,
+  requireSession,
   setSessionCookie,
   verifyPassword,
 } from "@/lib/auth";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
+import {
+  isResendConfigured,
+  sendPasswordResetEmail,
+} from "@/lib/services/email/resend";
+
 
 const registerSchema = z.object({
   name: z.string().min(2),
@@ -132,13 +138,11 @@ export async function POST(req: Request) {
       const email = data.email.toLowerCase();
       const user = await prisma.user.findUnique({ where: { email } });
 
-      // Always succeed for demo UX (don't leak whether email exists)
       if (!user) {
-        return jsonOk({
-          message: "If that email exists, a reset link is ready below.",
-          resetLink: null,
-        });
+        return jsonError("No account found", 404);
       }
+
+      const successMessage = "Check your email for a password reset link.";
 
       const token = randomBytes(24).toString("hex");
       await prisma.passwordResetToken.create({
@@ -149,14 +153,97 @@ export async function POST(req: Request) {
         },
       });
 
-      const base = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+      const base = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
       const resetLink = `${base}/reset-password?token=${token}`;
 
-      return jsonOk({
-        message: "Password reset ready (demo — no email sent). Use the link below.",
-        resetLink,
-        token,
+      if (isResendConfigured()) {
+        const sent = await sendPasswordResetEmail({ to: email, resetLink });
+        if (!sent.ok) {
+          console.error("[password-reset]", sent.error);
+          // Resend test sender (onboarding@resend.dev) can only email the Resend account owner
+          if (sent.code === "test_recipient_only") {
+            if (process.env.NODE_ENV === "development") {
+              return jsonOk({
+                message:
+                  "Resend test mode can only email your Resend account address. Use that email, or verify a domain. Development fallback link:",
+                resetLink,
+              });
+            }
+            return jsonError(
+              "Resend test mode can only email your Resend account address. Verify a domain at resend.com/domains to email other recipients.",
+              502
+            );
+          }
+          if (process.env.NODE_ENV === "development") {
+            return jsonOk({
+              message: "Email send failed — development fallback link:",
+              resetLink,
+            });
+          }
+          return jsonError("Could not send reset email. Try again shortly.", 502);
+        }
+        return jsonOk({ message: successMessage, resetLink: null });
+      }
+
+      // Local/dev fallback when Resend is unset
+      if (process.env.NODE_ENV === "development") {
+        return jsonOk({
+          message: successMessage + " (development: Resend not configured — link shown below.)",
+          resetLink,
+        });
+      }
+
+      return jsonError("Email delivery is not configured.", 503);
+    }
+
+    if (action === "update_profile") {
+      const session = await requireSession();
+      const data = z
+        .object({
+          name: z.string().min(2).max(120),
+          currentPassword: z.string().min(1),
+        })
+        .parse(body);
+      const user = await prisma.user.findUnique({ where: { id: session.id } });
+      if (!user) return jsonError("Unauthorized", 401);
+      if (!(await verifyPassword(data.currentPassword, user.passwordHash))) {
+        return jsonError("Current password is incorrect", 401);
+      }
+      const updated = await prisma.user.update({
+        where: { id: user.id },
+        data: { name: data.name.trim() },
       });
+      const token = await createSessionToken({
+        id: updated.id,
+        email: updated.email,
+        name: updated.name,
+        role: updated.role,
+      });
+      await setSessionCookie(token);
+      return jsonOk({
+        user: { id: updated.id, email: updated.email, name: updated.name, role: updated.role },
+      });
+    }
+
+    if (action === "change_password") {
+      const session = await requireSession();
+      const data = z
+        .object({
+          currentPassword: z.string().min(1),
+          newPassword: z.string().min(MIN_PASSWORD_LENGTH),
+        })
+        .parse(body);
+      assertPasswordPolicy(data.newPassword);
+      const user = await prisma.user.findUnique({ where: { id: session.id } });
+      if (!user) return jsonError("Unauthorized", 401);
+      if (!(await verifyPassword(data.currentPassword, user.passwordHash))) {
+        return jsonError("Current password is incorrect", 401);
+      }
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash: await hashPassword(data.newPassword) },
+      });
+      return jsonOk({ message: "Password updated." });
     }
 
     if (action === "reset_password") {

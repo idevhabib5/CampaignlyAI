@@ -292,6 +292,7 @@ export async function POST(req: Request) {
           type: "campaign",
           title: "Campaign submitted to Meta",
           message: `${campaign.name} is ${status}. ${metaResult.message}`,
+          href: "/dashboard/campaigns",
         },
       });
     }

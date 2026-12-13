@@ -16,33 +16,60 @@ type Subscription = {
 function BillingClient() {
   const searchParams = useSearchParams();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [mock, setMock] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
 
   async function load() {
     const res = await fetch("/api/billing");
     const data = await res.json();
     setSubscription(data.subscription);
+    setMock(Boolean(data.mock));
   }
 
   useEffect(() => {
-    load();
+    void load();
   }, []);
 
   useEffect(() => {
-    const success = searchParams.get("checkout");
+    const checkout = searchParams.get("checkout");
+    const sessionId = searchParams.get("session_id");
     const plan = searchParams.get("plan");
-    if (success === "success" && plan) {
+
+    if (checkout === "cancelled") {
+      setMessage("Checkout cancelled.");
+      return;
+    }
+
+    if (checkout === "success") {
       (async () => {
         setBusy(true);
-        await fetch("/api/billing", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "complete_checkout", plan }),
-        });
-        setMessage(`Mock Stripe checkout completed for ${plan}.`);
-        setBusy(false);
-        await load();
+        setError("");
+        try {
+          if (sessionId) {
+            const res = await fetch("/api/billing", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "sync_checkout", sessionId }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Could not confirm checkout");
+            setMessage("Checkout complete. Your subscription will show as trialing or active.");
+          } else if (plan) {
+            await fetch("/api/billing", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "complete_checkout", plan }),
+            });
+            setMessage(`Checkout completed for ${plan}.`);
+          }
+          await load();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Checkout confirm failed");
+        } finally {
+          setBusy(false);
+        }
       })();
     }
   }, [searchParams]);
@@ -50,35 +77,53 @@ function BillingClient() {
   async function checkout(plan: string) {
     setBusy(true);
     setMessage("");
-    const res = await fetch("/api/billing", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "checkout", plan }),
-    });
-    const data = await res.json();
-    window.location.href = data.checkout.checkoutUrl;
+    setError("");
+    try {
+      const res = await fetch("/api/billing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "checkout", plan }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Checkout failed");
+      window.location.href = data.checkout.checkoutUrl;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Checkout failed");
+      setBusy(false);
+    }
   }
 
   async function portal() {
     setBusy(true);
-    const res = await fetch("/api/billing", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "portal" }),
-    });
-    const data = await res.json();
-    setMessage("Opened mock billing portal.");
-    setBusy(false);
-    window.location.href = data.portal.url;
+    setError("");
+    try {
+      const res = await fetch("/api/billing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "portal" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Portal failed");
+      window.location.href = data.portal.url;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Portal failed");
+      setBusy(false);
+    }
   }
+
+  const paidPlans = PLANS.filter((p) => p.id !== "TRIAL");
 
   return (
     <div>
       <PageHeader
         title="Billing & subscriptions"
-        description="Stripe checkout, trials, and plan management — mocked for this demo product."
+        description={
+          mock
+            ? "Stripe is in mock mode. Set USE_MOCK_STRIPE=false and Stripe keys for live checkout."
+            : "Card-backed 14-day trial via Stripe Checkout. Manage cards and cancel in the billing portal."
+        }
         actions={
-          <button className="btn-secondary" disabled={busy} onClick={portal}>
+          <button className="btn-secondary" disabled={busy} onClick={() => void portal()}>
             Billing portal
           </button>
         }
@@ -87,6 +132,7 @@ function BillingClient() {
       {message && (
         <div className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{message}</div>
       )}
+      {error && <div className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
       <div className="card mb-6 p-5">
         <div className="text-sm text-slate-500">Current plan</div>
@@ -107,8 +153,8 @@ function BillingClient() {
         )}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {PLANS.map((plan) => (
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {paidPlans.map((plan) => (
           <div
             key={plan.id}
             className={`card flex flex-col p-5 ${"popular" in plan && plan.popular ? "ring-2 ring-teal-700" : ""}`}
@@ -131,9 +177,9 @@ function BillingClient() {
             <button
               className="btn-primary mt-5 w-full"
               disabled={busy || subscription?.plan === plan.id}
-              onClick={() => checkout(plan.id)}
+              onClick={() => void checkout(plan.id)}
             >
-              {subscription?.plan === plan.id ? "Current plan" : "Choose plan"}
+              {subscription?.plan === plan.id ? "Current plan" : "Start 14-day trial"}
             </button>
           </div>
         ))}

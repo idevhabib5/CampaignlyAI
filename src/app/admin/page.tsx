@@ -12,8 +12,10 @@ export default async function AdminPage() {
   let session;
   try {
     session = await requireAdmin();
-  } catch {
-    redirect("/login");
+  } catch (err) {
+    // OWNER sessions get dashboard; unauthenticated → login
+    const status = err && typeof err === "object" && "status" in err ? Number((err as { status: number }).status) : 401;
+    redirect(status === 403 ? "/dashboard" : "/login");
   }
 
   const user = await prisma.user.findUnique({ where: { id: session.id } });

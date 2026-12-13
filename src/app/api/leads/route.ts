@@ -187,6 +187,7 @@ export async function POST(req: Request) {
           type: "lead",
           title: "New Meta lead synced",
           message: `${lead.name} was imported from Meta lead forms (mock sync).`,
+          href: "/dashboard/leads",
         },
       });
 

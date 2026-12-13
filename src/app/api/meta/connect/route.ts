@@ -101,6 +101,7 @@ export async function POST(req: Request) {
           title: "Meta disconnected",
           message:
             "Connection cleared. Existing Meta ads may continue running until stopped in Ads Manager (FR-036).",
+          href: "/dashboard/meta",
         },
       });
       return jsonOk({
@@ -167,6 +168,7 @@ export async function POST(req: Request) {
         type: "meta",
         title: data.action === "reconnect" ? "Meta reconnected" : "Meta account connected",
         message: "OAuth mock succeeded. Ad accounts and pages are ready for campaign deployment.",
+        href: "/dashboard/meta",
       },
     });
 

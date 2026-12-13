@@ -3,11 +3,11 @@ import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
 
+import { MIN_PASSWORD_LENGTH } from "./auth-constants";
+
+export { MIN_PASSWORD_LENGTH };
 export const SESSION_COOKIE_NAME = "campaignly_session";
 const COOKIE_NAME = SESSION_COOKIE_NAME;
-
-/** FR-074 — NIST-aligned minimum length, no composition rules. */
-export const MIN_PASSWORD_LENGTH = 15;
 
 /** FR-076 — 12h idle, 7d absolute. */
 export const SESSION_IDLE_MS = 12 * 60 * 60 * 1000;
