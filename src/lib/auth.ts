@@ -135,6 +135,22 @@ export async function getSession(): Promise<SessionUser | null> {
 export async function requireSession() {
   const session = await getSession();
   if (!session) throw new AuthError("Unauthorized");
+
+  // JWT can outlive DB rows (e.g. Vercel redeploy / db push). Reject stale sessions
+  // before any FK writes (BusinessProfile, MediaAsset, etc.).
+  const user = await prisma.user.findUnique({
+    where: { id: session.id },
+    select: { id: true },
+  });
+  if (!user) {
+    try {
+      await clearSessionCookie();
+    } catch {
+      /* ignore */
+    }
+    throw new AuthError("Session expired. Please sign in again.", 401);
+  }
+
   await touchSessionIfNeeded(session);
   return session;
 }

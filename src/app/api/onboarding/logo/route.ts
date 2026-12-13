@@ -1,0 +1,94 @@
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+import { requireSession } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { handleApiError, jsonError, jsonOk } from "@/lib/api";
+import { uploadMediaFile } from "@/lib/services/media";
+import { extractBrandColors } from "@/lib/services/onboarding/brand-colors";
+
+/** Multipart logo upload for M01 — stores media asset + suggests brand colors. */
+export async function POST(req: Request) {
+  try {
+    const session = await requireSession();
+    const contentType = req.headers.get("content-type") || "";
+    if (!contentType.includes("multipart/form-data")) {
+      return jsonError("Expected multipart/form-data", 400);
+    }
+
+    const form = await req.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) {
+      return jsonError("Missing file field", 400);
+    }
+
+    const mime = (file.type || "").toLowerCase();
+    if (!mime.startsWith("image/")) {
+      return jsonError("Logo must be an image (JPEG, PNG, or WebP)", 400);
+    }
+
+    const buffer = Buffer.from(await file.arrayBuffer());
+    if (buffer.length > 8 * 1024 * 1024) {
+      return jsonError("Logo too large (max 8MB)", 400);
+    }
+
+    const uploaded = await uploadMediaFile({
+      userId: session.id,
+      filename: file.name || "logo.png",
+      mimeType: mime,
+      buffer,
+    });
+
+    if (uploaded.mediaType !== "image") {
+      return jsonError("Logo must be an image", 400);
+    }
+
+    const asset = await prisma.mediaAsset.create({
+      data: {
+        userId: session.id,
+        filename: uploaded.filename,
+        mimeType: uploaded.mimeType,
+        mediaType: uploaded.mediaType,
+        url: uploaded.url,
+        storageKey: uploaded.storageKey,
+        width: uploaded.width,
+        height: uploaded.height,
+        source: "logo_upload",
+        processingStatus: "ready",
+        notes: "Business logo from onboarding",
+      },
+    });
+
+    let brandColors = { primary: "#0F766E", secondary: "#F97316" };
+    try {
+      brandColors = await extractBrandColors(buffer);
+    } catch {
+      /* keep defaults */
+    }
+
+    // Upsert logo only — do not race a full profile create against step saves
+    await prisma.businessProfile.upsert({
+      where: { userId: session.id },
+      create: {
+        userId: session.id,
+        businessName: "My Business",
+        industry: "Local Services",
+        logoUrl: uploaded.url,
+        brandColors: JSON.stringify(brandColors),
+        onboardingStep: 2,
+        onboardingComplete: false,
+      },
+      update: {
+        logoUrl: uploaded.url,
+      },
+    });
+
+    return jsonOk({
+      logoUrl: uploaded.url,
+      assetId: asset.id,
+      brandColors,
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
