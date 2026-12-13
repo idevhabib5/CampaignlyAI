@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
     "sharp",
     "fluent-ffmpeg",
     "@aws-sdk/client-s3",
+    "stripe",
   ],
 };
 

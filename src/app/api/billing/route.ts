@@ -67,7 +67,7 @@ export async function POST(req: Request) {
         object: "event",
         type: "checkout.session.completed",
         data: { object: checkout },
-      } as Stripe.Event;
+      } as unknown as Stripe.Event;
       await handleStripeEvent(fakeEvent);
       const subscription = await prisma.subscription.findUnique({
         where: { userId: session.id },
