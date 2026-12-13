@@ -134,53 +134,63 @@ function BillingClient() {
       )}
       {error && <div className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
-      <div className="card mb-6 p-5">
-        <div className="text-sm text-slate-500">Current plan</div>
-        <div className="mt-1 font-display text-3xl font-semibold text-teal-950">
-          {subscription?.plan || "—"}
+      <div className="card mb-6 overflow-hidden">
+        <div className="bg-[var(--brand)] px-5 py-4 text-white">
+          <div className="text-xs font-semibold uppercase tracking-wide text-white/70">Current plan</div>
+          <div className="mt-1 font-display text-3xl font-semibold">{subscription?.plan || "—"}</div>
         </div>
-        <div className="mt-1 text-sm text-slate-600">
+        <div className="px-5 py-4 text-sm text-slate-600">
           Status: {subscription?.status || "none"}
           {subscription?.currentPeriodEnd &&
             ` · renews ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`}
           {subscription?.trialEndsAt &&
             ` · trial ends ${new Date(subscription.trialEndsAt).toLocaleDateString()}`}
+          {subscription?.stripeCustomerId && (
+            <div className="mt-2 text-xs text-slate-500">Stripe customer: {subscription.stripeCustomerId}</div>
+          )}
         </div>
-        {subscription?.stripeCustomerId && (
-          <div className="mt-2 text-xs text-slate-500">
-            Stripe customer: {subscription.stripeCustomerId}
-          </div>
-        )}
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {paidPlans.map((plan) => (
-          <div
-            key={plan.id}
-            className={`card flex flex-col p-5 ${"popular" in plan && plan.popular ? "ring-2 ring-teal-700" : ""}`}
-          >
-            <div className="font-semibold text-teal-950">{plan.name}</div>
-            <div className="mt-2 font-display text-3xl font-semibold">
-              A${plan.price}
-              <span className="text-sm font-sans font-normal text-slate-500">/{plan.period}</span>
-            </div>
-            {"annualPrice" in plan && plan.annualPrice > 0 && (
-              <div className="text-xs text-slate-500">or A${plan.annualPrice}/year (incl. GST)</div>
-            )}
-            <ul className="mt-4 flex-1 space-y-2 text-sm text-slate-600">
-              {plan.features.map((f) => (
-                <li key={f}>• {f}</li>
-              ))}
-            </ul>
-            <button
-              className="btn-primary mt-5 w-full"
-              disabled={busy || subscription?.plan === plan.id}
-              onClick={() => void checkout(plan.id)}
+        {paidPlans.map((plan) => {
+          const popular = "popular" in plan && Boolean(plan.popular);
+          const current = subscription?.plan === plan.id;
+          return (
+            <div
+              key={plan.id}
+              className={`card relative flex flex-col overflow-hidden p-5 ${
+                popular ? "ring-2 ring-[var(--brand)]" : ""
+              }`}
             >
-              {subscription?.plan === plan.id ? "Current plan" : "Start 14-day trial"}
-            </button>
-          </div>
-        ))}
+              {popular && (
+                <div className="absolute right-3 top-3 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                  Popular
+                </div>
+              )}
+              <div className="font-semibold text-teal-950">{plan.name}</div>
+              <div className="mt-2 font-display text-3xl font-semibold text-teal-950">
+                A${plan.price}
+                <span className="text-sm font-sans font-normal text-slate-500">/{plan.period}</span>
+              </div>
+              {"annualPrice" in plan && plan.annualPrice > 0 && (
+                <div className="text-xs text-slate-500">or A${plan.annualPrice}/year (incl. GST)</div>
+              )}
+              <p className="mt-2 text-xs font-medium text-teal-800">14 days free · card required · cancel anytime</p>
+              <ul className="mt-4 flex-1 space-y-2 text-sm text-slate-600">
+                {plan.features.map((f) => (
+                  <li key={f}>• {f}</li>
+                ))}
+              </ul>
+              <button
+                className={current ? "btn-secondary mt-5 w-full" : "btn-primary mt-5 w-full"}
+                disabled={busy || current}
+                onClick={() => void checkout(plan.id)}
+              >
+                {current ? "Current plan" : "Start 14-day trial"}
+              </button>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

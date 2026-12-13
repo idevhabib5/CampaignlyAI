@@ -52,6 +52,23 @@ export function appBaseUrl() {
   return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
 }
 
+/** Campaignly.AI palette — matches globals.css / dashboard. */
+export const STRIPE_BRANDING = {
+  background_color: "#f4f7f6",
+  button_color: "#0f766e",
+  border_style: "rounded" as const,
+  display_name: "Campaignly.AI",
+  font_family: "inter" as const,
+};
+
+function checkoutBranding(): Stripe.Checkout.SessionCreateParams.BrandingSettings {
+  const iconUrl = `${appBaseUrl()}/brand/campaignly-icon.png`;
+  return {
+    ...STRIPE_BRANDING,
+    icon: { type: "url", url: iconUrl },
+  };
+}
+
 export type CheckoutResult = {
   mock: boolean;
   checkoutUrl: string;
@@ -112,6 +129,16 @@ export async function createCheckoutSession(userId: string, plan: string): Promi
     cancel_url: `${appBaseUrl()}/dashboard/billing?checkout=cancelled`,
     line_items: [{ price: priceIdForPlan(plan), quantity: 1 }],
     allow_promotion_codes: true,
+    billing_address_collection: "auto",
+    branding_settings: checkoutBranding(),
+    custom_text: {
+      submit: {
+        message: "Start your 14-day Campaignly.AI trial. You will not be charged today.",
+      },
+      after_submit: {
+        message: "You can manage or cancel anytime from Billing in your Campaignly.AI dashboard.",
+      },
+    },
     subscription_data: {
       trial_period_days: 14,
       metadata: { campaignlyUserId: user.id, plan },
