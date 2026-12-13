@@ -11,8 +11,10 @@ const schema = z.object({
   step: z.number().int().min(1).max(5).optional(),
   businessName: z.string().min(2).optional(),
   industry: z.string().optional(),
+  industryOther: z.string().optional(),
   category: z.string().optional(),
   brandTone: z.string().optional(),
+  brandFont: z.string().optional(),
   communicationStyle: z.string().optional(),
   targetAudience: z.string().optional(),
   website: z.string().optional(),
@@ -52,8 +54,10 @@ export async function PUT(req: Request) {
 
     const businessName = data.businessName ?? existing?.businessName ?? "My Business";
     const industry = data.industry ?? existing?.industry ?? "Local Services";
+    const industryOther = data.industryOther ?? existing?.industryOther ?? null;
     const category = data.category ?? existing?.category ?? null;
     const brandTone = data.brandTone ?? existing?.brandTone ?? "professional";
+    const brandFont = data.brandFont ?? existing?.brandFont ?? "system";
     const communicationStyle =
       data.communicationStyle ?? existing?.communicationStyle ?? "friendly";
     const targetAudience = data.targetAudience ?? existing?.targetAudience ?? null;
@@ -62,6 +66,22 @@ export async function PUT(req: Request) {
     const services = data.services ?? existing?.services ?? null;
     const brandColors = data.brandColors ?? existing?.brandColors ?? null;
     const logoUrl = data.logoUrl ?? existing?.logoUrl ?? null;
+
+    // FR-087 / FR-003: completing onboarding requires core fields (+ Other description)
+    if (data.complete) {
+      if (!businessName.trim() || !industry.trim() || !location?.trim() || !services?.trim()) {
+        return jsonError(
+          "Business name, industry, location, and offer/services are required to finish onboarding",
+          400
+        );
+      }
+      if (industry === "Other" && !industryOther?.trim()) {
+        return jsonError("Describe your industry when selecting Other", 400);
+      }
+      if (!targetAudience?.trim()) {
+        return jsonError("Audience is required to finish onboarding", 400);
+      }
+    }
 
     const shouldRefreshAi =
       Boolean(data.refreshRecommendations) ||
@@ -94,8 +114,10 @@ export async function PUT(req: Request) {
     const payload = {
       businessName,
       industry,
+      industryOther: industry === "Other" ? industryOther : null,
       category,
       brandTone,
+      brandFont,
       communicationStyle,
       targetAudience,
       website,

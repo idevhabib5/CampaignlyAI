@@ -4,15 +4,23 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
   MoreVertical,
+  PanelLeft,
+  PanelLeftClose,
   PanelRight,
   Plug,
   Unplug,
   RefreshCw,
   MessageSquarePlus,
+  MessageCirclePlus,
 } from "lucide-react";
-import { EmptyState, StatusBadge } from "@/components/ui";
+import { EmptyState, ProfileMenu, StatusBadge, useDashboardChrome } from "@/components/ui";
 import { parseJson } from "@/lib/utils";
 import { LeadInsightsDrawer } from "./lead-insights-drawer";
+
+function looksLikePhone(value: string) {
+  const digits = value.replace(/\D/g, "");
+  return digits.length >= 8 && digits.length <= 15;
+}
 
 type Message = {
   id: string;
@@ -133,6 +141,7 @@ function initials(name: string) {
 }
 
 export default function WhatsAppPage() {
+  const { collapsed, toggleSidebar, user, logout } = useDashboardChrome();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [connection, setConnection] = useState<Connection | null>(null);
   const [platformNumber, setPlatformNumber] = useState<string | null>(null);
@@ -147,6 +156,7 @@ export default function WhatsAppPage() {
   const [opsOpen, setOpsOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [inboxQuery, setInboxQuery] = useState("");
+  const [startingChat, setStartingChat] = useState(false);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const opsRef = useRef<HTMLDivElement | null>(null);
 
@@ -294,6 +304,41 @@ export default function WhatsAppPage() {
     }
   }
 
+  async function startChatFromSearch() {
+    const phone = inboxQuery.trim();
+    if (!looksLikePhone(phone)) {
+      setNotice("Enter a phone number with country code to start a chat.");
+      return;
+    }
+    setStartingChat(true);
+    setNotice("");
+    try {
+      const res = await fetch("/api/whatsapp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "start_chat", phone }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice(data.error || "Could not start chat");
+        return;
+      }
+      if (data.conversations) setConversations(data.conversations);
+      if (data.conversation?.id) {
+        setActiveId(data.conversation.id);
+        setLastScored(null);
+        setInsightsOpen(false);
+        setInboxQuery("");
+      }
+      setNotice(data.message || "Chat ready.");
+    } catch {
+      setNotice("Could not start chat.");
+    } finally {
+      setStartingChat(false);
+    }
+  }
+
+  const phoneStartCandidate = looksLikePhone(inboxQuery) ? inboxQuery.trim() : null;
   const displayIntent = lastScored?.intentLabel || persistedScoring?.intentLabel || active?.intent;
   const displaySignals =
     lastScored?.behavioralSignals || persistedScoring?.behavioralSignals || [];
@@ -301,302 +346,351 @@ export default function WhatsAppPage() {
   const cloudNumber = platformNumber || connection?.displayNumber || "+923196019475";
 
   return (
-    <div className="-m-4 flex h-[calc(100vh-3.5rem)] flex-col md:-m-6 md:h-[calc(100vh-3.5rem)]">
-      {/* Slim top bar */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] bg-white px-4 py-2.5">
-        <div className="min-w-0">
-          <div className="font-display text-lg font-semibold text-teal-950">WhatsApp</div>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <StatusBadge status={connection?.status || "DISCONNECTED"} />
-            <span className="font-medium text-teal-800">{cloudNumber}</span>
-            <span>— inbound messages appear here</span>
+    <div className="flex h-[calc(100vh-2.75rem)] flex-col bg-[var(--surface)] p-1.5 md:h-screen md:p-2">
+      {/* WhatsApp-style shell — owns top chrome on this route */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-sm">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--brand)] px-3 py-2.5 text-white md:px-4">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              className="hidden rounded-full p-2 text-white/90 hover:bg-white/15 md:inline-flex"
+              onClick={toggleSidebar}
+              aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
+            >
+              {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
+            </button>
+            <div className="font-display text-lg font-semibold tracking-tight">WhatsApp</div>
           </div>
-        </div>
-        <div className="relative" ref={opsRef}>
-          <button
-            type="button"
-            className="rounded-lg p-2 text-slate-600 hover:bg-teal-50"
-            aria-label="More actions"
-            onClick={() => setOpsOpen((o) => !o)}
-          >
-            <MoreVertical className="h-5 w-5" />
-          </button>
-          {opsOpen && (
-            <div className="absolute right-0 z-40 mt-1 w-56 rounded-xl border border-[var(--line)] bg-white py-1 shadow-lg">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <div className="hidden min-w-0 flex-wrap items-center justify-end gap-2 text-xs sm:flex">
+              <StatusBadge status={connection?.status || "DISCONNECTED"} />
+              <span className="font-semibold text-white">{cloudNumber}</span>
+              <span className="truncate text-white/75">— inbound messages appear here</span>
+            </div>
+            <div className="relative shrink-0" ref={opsRef}>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
-                disabled={exporting || loading}
-                onClick={exportCustomers}
+                className="rounded-full p-2 text-white/90 hover:bg-white/15"
+                aria-label="More actions"
+                onClick={() => setOpsOpen((o) => !o)}
               >
-                <Download className="h-4 w-4 text-teal-700" />
-                Export customers{leadCount ? ` (${leadCount})` : ""}
+                <MoreVertical className="h-5 w-5" />
               </button>
-              {connection?.connected ? (
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-700 hover:bg-red-50"
-                  disabled={busy}
-                  onClick={() => action({ action: "disconnect" })}
-                >
-                  <Unplug className="h-4 w-4" />
-                  Disconnect
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
-                  disabled={busy}
-                  onClick={() => action({ action: "connect" })}
-                >
-                  <Plug className="h-4 w-4 text-teal-700" />
-                  Connect
-                </button>
-              )}
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
-                disabled={busy || loading}
-                onClick={runFollowups}
-              >
-                <RefreshCw className="h-4 w-4 text-teal-700" />
-                Run follow-up jobs
-              </button>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
-                disabled={busy || !active || active.status === "CLOSED" || !connection?.connected}
-                onClick={() => action({ action: "simulate_inbound" })}
-              >
-                <MessageSquarePlus className="h-4 w-4 text-teal-700" />
-                Simulate lead reply
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {notice && (
-        <div className="shrink-0 border-b border-orange-100 bg-orange-50 px-4 py-2 text-sm text-orange-800">
-          {notice}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="grid flex-1 place-items-center text-sm text-slate-500">Loading…</div>
-      ) : conversations.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-6">
-          <EmptyState
-            title="No conversations yet"
-            description="Inbound WhatsApp messages to your Cloud number will appear here."
-          />
-        </div>
-      ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(16rem,22rem)_1fr]">
-          {/* Inbox */}
-          <div className="flex min-h-0 flex-col border-r border-[var(--line)] bg-white">
-            <div className="shrink-0 border-b border-[var(--line)] bg-teal-700 px-3 py-3 text-sm font-semibold text-white">
-              Chats
-            </div>
-            <div className="shrink-0 border-b border-[var(--line)] p-2">
-              <input
-                className="input py-2 text-sm"
-                placeholder="Search or start a chat"
-                value={inboxQuery}
-                onChange={(e) => setInboxQuery(e.target.value)}
-              />
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {filtered.map((c) => {
-                const last = c.messages[c.messages.length - 1];
-                const selected = activeId === c.id;
-                return (
+              {opsOpen && (
+                <div className="absolute right-0 z-40 mt-1 w-56 overflow-hidden rounded-2xl border border-[var(--line)] bg-white py-1 text-teal-950 shadow-lg">
                   <button
-                    key={c.id}
-                    onClick={() => {
-                      setActiveId(c.id);
-                      setLastScored(null);
-                      setInsightsOpen(false);
-                    }}
-                    className={`flex w-full items-start gap-3 border-b border-[var(--line)] px-3 py-3 text-left transition ${
-                      selected ? "bg-teal-50" : "hover:bg-slate-50"
-                    }`}
+                    type="button"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
+                    disabled={exporting || loading}
+                    onClick={exportCustomers}
                   >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">
-                      {initials(c.lead.name)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-medium text-slate-900">{c.lead.name}</span>
-                        <span className="shrink-0 text-[10px] text-slate-500">
-                          {last ? formatTime(last.createdAt) : ""}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 truncate text-xs text-slate-500">
-                        {last?.content || c.lead.phone || "No messages"}
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        <span className="text-[10px] font-semibold text-teal-700">{c.leadScore}</span>
-                        {c.readyForConversion && (
-                          <span className="text-[10px] font-semibold text-orange-600">Ready</span>
-                        )}
-                      </div>
-                    </div>
+                    <Download className="h-4 w-4 text-[var(--brand)]" />
+                    Export customers{leadCount ? ` (${leadCount})` : ""}
                   </button>
-                );
-              })}
+                  {connection?.connected ? (
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--accent)] hover:bg-orange-50"
+                      disabled={busy}
+                      onClick={() => action({ action: "disconnect" })}
+                    >
+                      <Unplug className="h-4 w-4" />
+                      Disconnect
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
+                      disabled={busy}
+                      onClick={() => action({ action: "connect" })}
+                    >
+                      <Plug className="h-4 w-4 text-[var(--brand)]" />
+                      Connect
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
+                    disabled={busy || loading}
+                    onClick={runFollowups}
+                  >
+                    <RefreshCw className="h-4 w-4 text-[var(--brand)]" />
+                    Run follow-up jobs
+                  </button>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
+                    disabled={busy || !active || active.status === "CLOSED" || !connection?.connected}
+                    onClick={() => action({ action: "simulate_inbound" })}
+                  >
+                    <MessageSquarePlus className="h-4 w-4 text-[var(--brand)]" />
+                    Simulate lead reply
+                  </button>
+                </div>
+              )}
             </div>
+            <ProfileMenu user={user} logout={logout} variant="brand" />
           </div>
+        </div>
 
-          {/* Thread */}
-          <div className="relative flex min-h-0 min-w-0 flex-col bg-[#e8f0ee]">
-            {!active ? (
-              <div className="grid flex-1 place-items-center text-sm text-slate-500">
-                Select a conversation
+        {/* Compact status on small screens */}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-teal-800/20 bg-[var(--brand)] px-3 pb-2 text-xs text-white sm:hidden">
+          <StatusBadge status={connection?.status || "DISCONNECTED"} />
+          <span className="font-semibold">{cloudNumber}</span>
+          <span className="text-white/75">— inbound messages appear here</span>
+        </div>
+
+        {notice && (
+          <div className="shrink-0 border-b border-orange-100 bg-orange-50 px-4 py-2 text-sm text-[var(--accent)]">
+            {notice}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="grid flex-1 place-items-center text-sm text-teal-700/70">Loading…</div>
+        ) : (
+          <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(16rem,22rem)_1fr]">
+            {/* Inbox */}
+            <div className="flex min-h-0 flex-col border-r border-[var(--line)] bg-white">
+              <div className="shrink-0 border-b border-[var(--line)] bg-[#f0f5f4] px-3 py-2.5 text-sm font-semibold text-teal-950">
+                Chats
               </div>
-            ) : (
-              <>
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-teal-700 px-4 py-2.5 text-white">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-xs font-bold">
-                      {initials(active.lead.name)}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="truncate font-semibold">{active.lead.name}</div>
-                      <div className="truncate text-[11px] text-white/80">
-                        {active.lead.phone || "No phone"} · score {active.leadScore}
+              <div className="shrink-0 space-y-2 border-b border-[var(--line)] p-2.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (phoneStartCandidate) void startChatFromSearch();
+                  }}
+                >
+                  <input
+                    className="input rounded-full py-2 text-sm"
+                    placeholder="Search name or type a number to chat"
+                    value={inboxQuery}
+                    onChange={(e) => setInboxQuery(e.target.value)}
+                  />
+                </form>
+                {phoneStartCandidate && (
+                  <button
+                    type="button"
+                    disabled={startingChat || busy}
+                    onClick={() => void startChatFromSearch()}
+                    className="flex w-full items-center gap-2 rounded-xl bg-teal-50 px-3 py-2.5 text-left text-sm font-medium text-teal-900 ring-1 ring-teal-100 hover:bg-teal-100"
+                  >
+                    <MessageCirclePlus className="h-4 w-4 shrink-0 text-[var(--brand)]" />
+                    <span className="min-w-0 truncate">
+                      {startingChat ? "Starting…" : `Chat with ${phoneStartCandidate}`}
+                    </span>
+                  </button>
+                )}
+              </div>
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+                {filtered.length === 0 && !phoneStartCandidate && (
+                  <div className="px-2 py-6">
+                    <EmptyState
+                      title={conversations.length === 0 ? "No conversations yet" : "No matches"}
+                      description={
+                        conversations.length === 0
+                          ? "Type a phone number above (with country code) to start a chat, or wait for inbound messages."
+                          : "Try another name or number."
+                      }
+                    />
+                  </div>
+                )}
+                {filtered.map((c) => {
+                  const last = c.messages[c.messages.length - 1];
+                  const selected = activeId === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() => {
+                        setActiveId(c.id);
+                        setLastScored(null);
+                        setInsightsOpen(false);
+                      }}
+                      className={`flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left transition ${
+                        selected ? "bg-teal-50 ring-1 ring-teal-100" : "hover:bg-[#f0f5f4]"
+                      }`}
+                    >
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--brand)] text-xs font-bold text-white">
+                        {initials(c.lead.name)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-medium text-teal-950">{c.lead.name}</span>
+                          <span className="shrink-0 text-[10px] text-teal-700/60">
+                            {last ? formatTime(last.createdAt) : ""}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-xs text-teal-800/60">
+                          {last?.content || c.lead.phone || "No messages"}
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5">
+                          <span className="text-[10px] font-semibold text-[var(--brand)]">
+                            {c.leadScore}
+                          </span>
+                          {c.readyForConversion && (
+                            <span className="text-[10px] font-semibold text-[var(--accent)]">
+                              Ready
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Thread */}
+            <div className="relative flex min-h-0 min-w-0 flex-col bg-[#e8f0ee]">
+              {!active ? (
+                <div className="grid flex-1 place-items-center text-sm text-teal-700/70">
+                  Select a conversation
+                </div>
+              ) : (
+                <>
+                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-[#f0f5f4] px-4 py-2.5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--brand)] text-xs font-bold text-white">
+                        {initials(active.lead.name)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-teal-950">{active.lead.name}</div>
+                        <div className="truncate text-[11px] text-teal-700/70">
+                          {active.lead.phone || "No phone"} · score {active.leadScore}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {active.status === "AI_ACTIVE" ? (
-                      <button
-                        className="rounded-md bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
-                        disabled={busy}
-                        onClick={() => action({ action: "takeover" })}
-                      >
-                        Takeover
-                      </button>
-                    ) : (
-                      <button
-                        className="rounded-md bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
-                        disabled={busy || active.status === "CLOSED"}
-                        onClick={() => action({ action: "release_to_ai" })}
-                      >
-                        Release to AI
-                      </button>
-                    )}
-                    <button
-                      className="inline-flex items-center gap-1 rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-teal-900"
-                      onClick={() => setInsightsOpen(true)}
-                    >
-                      <PanelRight className="h-3.5 w-3.5" />
-                      Insights
-                    </button>
-                  </div>
-                </div>
-
-                <div ref={chatScrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
-                  <div className="flex min-h-full flex-col justify-end gap-2">
-                    {active.messages.map((m) => {
-                      const outbound = m.direction === "outbound";
-                      return (
-                        <div
-                          key={m.id}
-                          className={`flex ${outbound ? "justify-end" : "justify-start"}`}
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {active.status === "AI_ACTIVE" ? (
+                        <button
+                          className="rounded-full bg-[var(--brand)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-dark)]"
+                          disabled={busy}
+                          onClick={() => action({ action: "takeover" })}
                         >
+                          Takeover
+                        </button>
+                      ) : (
+                        <button
+                          className="rounded-full bg-[var(--brand)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-dark)]"
+                          disabled={busy || active.status === "CLOSED"}
+                          onClick={() => action({ action: "release_to_ai" })}
+                        >
+                          Release to AI
+                        </button>
+                      )}
+                      <button
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--brand)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--brand)]"
+                        onClick={() => setInsightsOpen(true)}
+                      >
+                        <PanelRight className="h-3.5 w-3.5" />
+                        Insights
+                      </button>
+                    </div>
+                  </div>
+
+                  <div ref={chatScrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-5">
+                    <div className="flex min-h-full flex-col justify-end gap-1.5">
+                      {active.messages.map((m) => {
+                        const outbound = m.direction === "outbound";
+                        return (
                           <div
-                            className={`max-w-[min(85%,28rem)] rounded-lg px-3 py-2 text-sm shadow-sm ${
-                              outbound
-                                ? "bg-[#cfe8e4] text-slate-900"
-                                : "bg-white text-slate-800"
-                            }`}
+                            key={m.id}
+                            className={`flex ${outbound ? "justify-end" : "justify-start"}`}
                           >
-                            <div className="whitespace-pre-wrap break-words">{m.content}</div>
-                            <div className="mt-1 flex justify-end gap-1.5 text-[10px] text-slate-500">
-                              <span>{formatTime(m.createdAt)}</span>
-                              {m.deliveryStatus && <span>· {m.deliveryStatus}</span>}
+                            <div
+                              className={`max-w-[min(85%,28rem)] px-3 py-2 text-sm shadow-sm ${
+                                outbound
+                                  ? "rounded-xl rounded-br-md bg-[#cfe8e4] text-teal-950"
+                                  : "rounded-xl rounded-bl-md bg-white text-teal-950"
+                              }`}
+                            >
+                              <div className="whitespace-pre-wrap break-words">{m.content}</div>
+                              <div className="mt-1 flex justify-end gap-1.5 text-[10px] text-teal-700/55">
+                                <span>{formatTime(m.createdAt)}</span>
+                                {m.deliveryStatus && <span>· {m.deliveryStatus}</span>}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
 
-                <div className="shrink-0 border-t border-[var(--line)] bg-[#f0f5f4]">
-                  <div className="flex flex-wrap gap-1.5 px-3 pt-2">
-                    {INTENT_PRESETS.map((p) => (
+                  <div className="shrink-0 border-t border-[var(--line)] bg-[#f0f5f4]">
+                    <div className="flex flex-wrap gap-1.5 px-3 pt-2">
+                      {INTENT_PRESETS.map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          disabled={busy || active.status === "CLOSED" || !connection?.connected}
+                          className="rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-teal-800 ring-1 ring-teal-100 hover:bg-teal-50"
+                          onClick={() =>
+                            action({ action: "simulate_inbound", content: p.content })
+                          }
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <form onSubmit={sendOwner} className="flex items-center gap-2 p-3 pt-2">
+                      <input
+                        className="input rounded-full"
+                        placeholder={
+                          active.status === "MANUAL"
+                            ? "Type a message"
+                            : "Take over to type a message"
+                        }
+                        value={ownerMsg}
+                        onChange={(e) => setOwnerMsg(e.target.value)}
+                        disabled={active.status === "CLOSED"}
+                      />
                       <button
-                        key={p.label}
-                        type="button"
-                        disabled={busy || active.status === "CLOSED" || !connection?.connected}
-                        className="rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-teal-50"
-                        onClick={() =>
-                          action({ action: "simulate_inbound", content: p.content })
+                        className="btn-primary rounded-full px-5"
+                        disabled={
+                          busy ||
+                          !ownerMsg.trim() ||
+                          active.status === "CLOSED" ||
+                          !connection?.connected
                         }
                       >
-                        {p.label}
+                        Send
                       </button>
-                    ))}
+                    </form>
                   </div>
-                  <form onSubmit={sendOwner} className="flex gap-2 p-3 pt-2">
-                    <input
-                      className="input rounded-full"
-                      placeholder={
-                        active.status === "MANUAL"
-                          ? "Type a message"
-                          : "Take over to type a message"
-                      }
-                      value={ownerMsg}
-                      onChange={(e) => setOwnerMsg(e.target.value)}
-                      disabled={active.status === "CLOSED"}
-                    />
-                    <button
-                      className="btn-primary rounded-full px-5"
-                      disabled={
-                        busy ||
-                        !ownerMsg.trim() ||
-                        active.status === "CLOSED" ||
-                        !connection?.connected
-                      }
-                    >
-                      Send
-                    </button>
-                  </form>
-                </div>
 
-                <LeadInsightsDrawer
-                  open={insightsOpen}
-                  onClose={() => setInsightsOpen(false)}
-                  leadName={active.lead.name}
-                  leadScore={lastScored?.leadScore ?? active.leadScore}
-                  leadScoreDelta={lastScored?.leadScoreDelta}
-                  intentLabel={(displayIntent || "unknown").toString()}
-                  intentConfidence={lastScored?.intentConfidence ?? active.intentConfidence}
-                  sentiment={lastScored?.sentiment ?? active.sentiment}
-                  sentimentScore={
-                    lastScored?.sentimentScore ?? persistedScoring?.sentimentScore ?? null
-                  }
-                  followUpDelayHours={
-                    lastScored?.followUpDelayHours ?? active.followUpDelayHours
-                  }
-                  escalateToOwner={lastScored?.escalateToOwner ?? active.escalateToOwner}
-                  readyForConversion={
-                    lastScored?.readyForConversion ?? active.readyForConversion
-                  }
-                  windowLabel={windowLabel(active.serviceWindowExpiresAt)}
-                  doNotContact={active.lead.doNotContact}
-                  optIn={active.lead.optIn}
-                  holdReason={heldJob?.holdReason}
-                  breakdown={displayBreakdown || null}
-                  signals={displaySignals}
-                />
-              </>
-            )}
+                  <LeadInsightsDrawer
+                    open={insightsOpen}
+                    onClose={() => setInsightsOpen(false)}
+                    leadName={active.lead.name}
+                    leadScore={lastScored?.leadScore ?? active.leadScore}
+                    leadScoreDelta={lastScored?.leadScoreDelta}
+                    intentLabel={(displayIntent || "unknown").toString()}
+                    intentConfidence={lastScored?.intentConfidence ?? active.intentConfidence}
+                    sentiment={lastScored?.sentiment ?? active.sentiment}
+                    sentimentScore={
+                      lastScored?.sentimentScore ?? persistedScoring?.sentimentScore ?? null
+                    }
+                    followUpDelayHours={
+                      lastScored?.followUpDelayHours ?? active.followUpDelayHours
+                    }
+                    escalateToOwner={lastScored?.escalateToOwner ?? active.escalateToOwner}
+                    readyForConversion={
+                      lastScored?.readyForConversion ?? active.readyForConversion
+                    }
+                    windowLabel={windowLabel(active.serviceWindowExpiresAt)}
+                    doNotContact={active.lead.doNotContact}
+                    optIn={active.lead.optIn}
+                    holdReason={heldJob?.holdReason}
+                    breakdown={displayBreakdown || null}
+                    signals={displaySignals}
+                  />
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

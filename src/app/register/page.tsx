@@ -15,6 +15,7 @@ export default function RegisterPage() {
   });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -51,7 +52,7 @@ export default function RegisterPage() {
             ["name", "Your name", "text"],
             ["businessName", "Business name", "text"],
             ["email", "Work email", "email"],
-            ["password", "Password (min 6)", "password"],
+            ["password", "Password (min 15 characters)", "password"],
           ].map(([key, label, type]) => (
             <div key={key}>
               <label className="label" htmlFor={key}>
@@ -69,6 +70,21 @@ export default function RegisterPage() {
           ))}
           <button className="btn-primary w-full" disabled={loading}>
             {loading ? "Creating account..." : "Create account"}
+          </button>
+          <div className="relative py-1 text-center text-xs text-slate-400">
+            <span className="bg-white px-2 relative z-10">or</span>
+            <div className="absolute inset-x-0 top-1/2 border-t border-[var(--line)]" />
+          </div>
+          <button
+            type="button"
+            className="btn-secondary w-full"
+            disabled={googleBusy}
+            onClick={() => {
+              setGoogleBusy(true);
+              window.location.href = "/api/auth/google";
+            }}
+          >
+            {googleBusy ? "Redirecting to Google..." : "Continue with Google"}
           </button>
         </form>
         <p className="mt-4 text-center text-sm text-slate-600">

@@ -1,11 +1,20 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { INDUSTRY_TEMPLATE_SEEDS, RESEARCH_FIXTURES } from "./seed-ad-research";
+import { extractVariablesRules } from "../src/lib/services/ads/extract";
+import { computeCreativeResearchScore } from "../src/lib/services/ads/score";
+import { buildEmbedText, localEmbed } from "../src/lib/services/ads/embeddings";
 
 const prisma = new PrismaClient();
 
 async function main() {
   console.log("Seeding Campaignly.AI POC demo data...");
 
+  await prisma.adEmbedding.deleteMany();
+  await prisma.adResearchPerformance.deleteMany();
+  await prisma.adResearchAnalysis.deleteMany();
+  await prisma.adResearchItem.deleteMany();
+  await prisma.industryTemplate.deleteMany();
   await prisma.nurtureJob.deleteMany();
   await prisma.whatsAppMessage.deleteMany();
   await prisma.whatsAppConversation.deleteMany();
@@ -24,7 +33,8 @@ async function main() {
   await prisma.referralCampaign.deleteMany();
   await prisma.user.deleteMany();
 
-  const passwordHash = await bcrypt.hash("demo1234", 10);
+  // FR-074: demo password meets 15-character minimum
+  const passwordHash = await bcrypt.hash("demopassword1234", 10);
 
   const admin = await prisma.user.create({
     data: {
@@ -579,11 +589,106 @@ async function main() {
     },
   });
 
+  // System industry templates (shared, userId null)
+  for (const t of INDUSTRY_TEMPLATE_SEEDS) {
+    await prisma.industryTemplate.create({
+      data: {
+        userId: null,
+        slug: t.slug,
+        name: t.name,
+        industry: t.industry,
+        audiencesJson: JSON.stringify(t.audiences),
+        problemsJson: JSON.stringify(t.problems),
+        desiresJson: JSON.stringify(t.desires),
+        anglesJson: JSON.stringify(t.angles),
+        hookCategoriesJson: JSON.stringify(t.hookCategories),
+        offerTypesJson: JSON.stringify(t.offerTypes),
+        ctasJson: JSON.stringify(t.ctas),
+        creativeFormatsJson: JSON.stringify(t.creativeFormats),
+        funnelStrategiesJson: JSON.stringify(t.funnelStrategies),
+        complianceNotesJson: JSON.stringify(t.complianceNotes),
+        isSystem: true,
+      },
+    });
+  }
+
+  // Research fixtures scoped to demo owner tenant
+  for (const f of RESEARCH_FIXTURES) {
+    const variables = extractVariablesRules({
+      headline: f.headline,
+      primaryText: f.primaryText,
+      description: f.description,
+      cta: f.cta,
+      industry: f.industry,
+      creativeFormat: f.creativeFormat,
+    });
+    const research = computeCreativeResearchScore({
+      headline: f.headline,
+      primaryText: f.primaryText,
+      cta: f.cta,
+      creativeFormat: f.creativeFormat,
+      variables,
+    });
+    const embedTextValue = buildEmbedText({
+      headline: f.headline,
+      primaryText: f.primaryText,
+      industry: f.industry,
+      offer: variables.offer,
+      angle: variables.marketingAngle,
+      hook: variables.hook,
+      audience: variables.targetAudience,
+    });
+    const vector = localEmbed(embedTextValue);
+
+    await prisma.adResearchItem.create({
+      data: {
+        userId: owner.id,
+        sourceType: f.sourceType,
+        externalId: f.externalId,
+        name: f.name,
+        industry: f.industry,
+        advertiser: f.advertiser,
+        headline: f.headline,
+        primaryText: f.primaryText,
+        description: f.description || null,
+        cta: f.cta,
+        country: f.country,
+        platformsJson: JSON.stringify(f.platforms),
+        creativeFormat: f.creativeFormat,
+        language: "en",
+        notes: f.notes || null,
+        status: "active",
+        researchScore: research.score,
+        verifiedScore: null,
+        evidenceType: "public_observation",
+        analysis: {
+          create: {
+            variablesJson: JSON.stringify(variables),
+            source: "rules",
+          },
+        },
+        embedding: {
+          create: {
+            embedText: embedTextValue,
+            vectorJson: JSON.stringify(vector),
+            dimensions: vector.length,
+            industry: f.industry,
+            hookCategory: variables.hookCategory || null,
+            creativeFormat: f.creativeFormat,
+            funnelStage: variables.funnelStage || null,
+            language: "en",
+            evidenceType: "public_observation",
+          },
+        },
+      },
+    });
+  }
+
   console.log("Seed complete.");
   console.log("Demo accounts:");
-  console.log("  owner@fitstudio.demo / demo1234  (business owner)");
-  console.log("  admin@campaignly.ai / demo1234   (admin)");
-  console.log("  newbie@demo.com / demo1234       (incomplete onboarding)");
+  console.log("  owner@fitstudio.demo / demopassword1234  (business owner)");
+  console.log("  admin@campaignly.ai / demopassword1234   (admin)");
+  console.log("  newbie@demo.com / demopassword1234       (incomplete onboarding)");
   console.log("  Continue with Google → google.demo@campaignly.ai (created on first click)");
   console.log(`  Conversation id sample: ${conv.id}`);
 }

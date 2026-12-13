@@ -4,6 +4,8 @@
  * Swap implementations when META_APP_ID / META_APP_SECRET are configured and USE_MOCK_META=false.
  */
 
+import { runBradleyFilter } from "@/lib/services/ads/bradley";
+
 export const META_OBJECTIVES = [
   { id: "AWARENESS", label: "Awareness" },
   { id: "TRAFFIC", label: "Traffic" },
@@ -172,23 +174,19 @@ export function runBradleyFilterForDeploy(input: {
   specialAdCategory: string | null | undefined;
   targeting: TargetingInput;
 }) {
-  const notes: string[] = [];
-  let passed = true;
+  const base = runBradleyFilter({
+    headline: input.headline,
+    primaryText: input.primaryText,
+    mode: "deploy",
+    baseScore: input.complianceScore,
+  });
+
+  const notes = [...base.notes];
+  let passed = base.passed;
 
   if (input.specialAdCategory === "POLITICAL") {
     passed = false;
     notes.push("Political ads are excluded from Phase 1 (BR-001 / FR-086).");
-  }
-
-  const text = `${input.headline}\n${input.primaryText}`.toLowerCase();
-  if (/\b(vote|ballot|election|political party)\b/.test(text)) {
-    passed = false;
-    notes.push("Copy appears political. Remove political claims before deploy.");
-  }
-
-  if (input.complianceScore < 70) {
-    passed = false;
-    notes.push(`Creative compliance score ${input.complianceScore} is below the deploy threshold (70).`);
   }
 
   const category = input.specialAdCategory || "NONE";
@@ -201,13 +199,9 @@ export function runBradleyFilterForDeploy(input: {
     notes.push(`${category} category applied — interest targeting may be constrained by Meta.`);
   }
 
-  if (passed) {
-    notes.push("Bradley Filter: internal policy check passed. Meta still makes the final approval decision (LI-2).");
-  }
-
   return {
     passed,
-    score: input.complianceScore,
+    score: base.score,
     notes: notes.join(" "),
     label: "Internal check — not Meta approval",
   };

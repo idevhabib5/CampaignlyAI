@@ -2,7 +2,15 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
@@ -19,12 +27,108 @@ import {
   Shield,
   PanelLeftClose,
   PanelLeft,
+  BookOpen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+type DashboardUser = { name: string; email: string; role: string; businessName?: string | null };
+
+type DashboardChromeValue = {
+  collapsed: boolean;
+  toggleSidebar: () => void;
+  user: DashboardUser;
+  logout: () => Promise<void>;
+};
+
+const DashboardChromeContext = createContext<DashboardChromeValue | null>(null);
+
+export function useDashboardChrome() {
+  const ctx = useContext(DashboardChromeContext);
+  if (!ctx) {
+    throw new Error("useDashboardChrome must be used within DashboardShell");
+  }
+  return ctx;
+}
+
+export function ProfileMenu({
+  user,
+  logout,
+  variant = "light",
+}: {
+  user: DashboardUser;
+  logout: () => Promise<void>;
+  variant?: "light" | "brand";
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    function onDocClick(e: MouseEvent) {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    }
+    if (open) document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [open]);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        className={cn(
+          "flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold transition",
+          variant === "brand"
+            ? "bg-white/20 text-white hover:bg-white/30"
+            : "bg-teal-700 text-white hover:ring-2 hover:ring-teal-200"
+        )}
+        aria-label="Account menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {user.name.slice(0, 1).toUpperCase()}
+      </button>
+      {open && (
+        <div className="absolute right-0 z-50 mt-2 w-56 overflow-hidden rounded-xl border border-[var(--line)] bg-white py-1 text-teal-950 shadow-lg">
+          <div className="border-b border-[var(--line)] px-3 py-2">
+            <div className="truncate text-sm font-semibold">{user.name}</div>
+            <div className="truncate text-xs text-teal-700/70">{user.email}</div>
+          </div>
+          <Link
+            href="/dashboard/settings"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
+            onClick={() => setOpen(false)}
+          >
+            <Settings className="h-4 w-4 text-[var(--brand)]" />
+            Settings
+          </Link>
+          <Link
+            href="/dashboard/billing"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
+            onClick={() => setOpen(false)}
+          >
+            <CreditCard className="h-4 w-4 text-[var(--brand)]" />
+            Billing
+          </Link>
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--accent)] hover:bg-orange-50"
+            onClick={async () => {
+              setOpen(false);
+              await logout();
+            }}
+          >
+            <LogOut className="h-4 w-4" />
+            Log out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const ownerLinks = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/dashboard/ads", label: "Ads", icon: Sparkles },
+  { href: "/dashboard/ads/research", label: "Ad Intel", icon: BookOpen },
   { href: "/dashboard/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/dashboard/media", label: "Media", icon: ImageIcon },
   { href: "/dashboard/leads", label: "Leads", icon: Users },
@@ -46,12 +150,13 @@ export function DashboardShell({
   user,
 }: {
   children: React.ReactNode;
-  user: { name: string; email: string; role: string; businessName?: string | null };
+  user: DashboardUser;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const links = user.role === "ADMIN" && pathname.startsWith("/admin") ? adminLinks : ownerLinks;
   const [collapsed, setCollapsed] = useState(false);
+  const isWhatsAppRoute = pathname.startsWith("/dashboard/whatsapp");
 
   useEffect(() => {
     try {
@@ -61,7 +166,7 @@ export function DashboardShell({
     }
   }, []);
 
-  function toggleSidebar() {
+  const toggleSidebar = useCallback(() => {
     setCollapsed((prev) => {
       const next = !prev;
       try {
@@ -71,143 +176,158 @@ export function DashboardShell({
       }
       return next;
     });
-  }
+  }, []);
 
-  async function logout() {
+  const logout = useCallback(async () => {
     await fetch("/api/auth/session", { method: "DELETE" });
     router.push("/login");
     router.refresh();
-  }
+  }, [router]);
+
+  const chromeValue = useMemo(
+    () => ({ collapsed, toggleSidebar, user, logout }),
+    [collapsed, toggleSidebar, user, logout]
+  );
 
   return (
-    <div className="min-h-screen bg-[var(--surface)] bg-dash-grid bg-grid">
-      <div className="mx-auto flex min-h-screen max-w-[1440px]">
-        <aside
-          className={cn(
-            "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[var(--line)] bg-white/90 transition-[width] duration-200 md:flex",
-            collapsed ? "w-[4.5rem] p-3" : "w-64 p-4"
-          )}
-        >
-          <Link
-            href="/dashboard"
-            className={cn("inline-flex items-center gap-2", collapsed && "justify-center")}
-            title="Campaignly.AI"
+    <DashboardChromeContext.Provider value={chromeValue}>
+      <div className="min-h-screen bg-[var(--surface)] bg-dash-grid bg-grid">
+        <div className="mx-auto flex min-h-screen max-w-[1440px]">
+          <aside
+            className={cn(
+              "sticky top-2 hidden h-[calc(100vh-1rem)] shrink-0 flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-white/95 shadow-sm transition-[width] duration-200 md:flex",
+              collapsed ? "ml-2 mr-1 w-[4.5rem] p-3" : "ml-2 mr-1 w-64 p-4"
+            )}
           >
-            <Image src="/brand/logo-mark.svg" alt="" width={28} height={28} />
+            <Link
+              href="/dashboard"
+              className={cn("inline-flex items-center gap-2", collapsed && "justify-center")}
+              title="Campaignly.AI"
+            >
+              <Image src="/brand/logo-mark.svg" alt="" width={28} height={28} />
+              {!collapsed && (
+                <span className="font-display text-xl font-semibold text-teal-900">
+                  Campaignly<span className="text-orange-600">.AI</span>
+                </span>
+              )}
+            </Link>
             {!collapsed && (
-              <span className="font-display text-xl font-semibold text-teal-900">
-                Campaignly<span className="text-orange-600">.AI</span>
-              </span>
+              <p className="mt-1 truncate text-xs text-slate-500">
+                {user.businessName || (user.role === "ADMIN" ? "Platform Admin" : "Business workspace")}
+              </p>
             )}
-          </Link>
-          {!collapsed && (
-            <p className="mt-1 truncate text-xs text-slate-500">
-              {user.businessName || (user.role === "ADMIN" ? "Platform Admin" : "Business workspace")}
-            </p>
-          )}
-          <nav className="mt-8 flex flex-1 flex-col gap-1">
-            {user.role === "ADMIN" && (
-              <Link
-                href="/admin"
-                title="Admin"
-                className={cn(
-                  "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium",
-                  collapsed && "justify-center px-2",
-                  pathname.startsWith("/admin")
-                    ? "bg-teal-700 text-white"
-                    : "text-slate-600 hover:bg-teal-50"
-                )}
-              >
-                <Shield className="h-4 w-4 shrink-0" />
-                {!collapsed && "Admin"}
-              </Link>
+            <nav className="mt-8 flex flex-1 flex-col gap-1">
+              {user.role === "ADMIN" && (
+                <Link
+                  href="/admin"
+                  title="Admin"
+                  className={cn(
+                    "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium",
+                    collapsed && "justify-center px-2",
+                    pathname.startsWith("/admin")
+                      ? "bg-teal-700 text-white"
+                      : "text-slate-600 hover:bg-teal-50"
+                  )}
+                >
+                  <Shield className="h-4 w-4 shrink-0" />
+                  {!collapsed && "Admin"}
+                </Link>
+              )}
+              {links.map((l) => {
+                const Icon = l.icon;
+                const active = pathname === l.href;
+                return (
+                  <Link
+                    key={l.href}
+                    href={l.href}
+                    title={l.label}
+                    className={cn(
+                      "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition",
+                      collapsed && "justify-center px-2",
+                      active ? "bg-teal-700 text-white" : "text-slate-600 hover:bg-teal-50"
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {!collapsed && l.label}
+                  </Link>
+                );
+              })}
+            </nav>
+            <button
+              onClick={logout}
+              title="Log out"
+              className={cn(
+                "btn-secondary mt-4 w-full",
+                collapsed ? "justify-center px-2" : "justify-start"
+              )}
+            >
+              <LogOut className="h-4 w-4 shrink-0" />
+              {!collapsed && "Log out"}
+            </button>
+          </aside>
+
+          <div className="flex min-w-0 flex-1 flex-col">
+            {!isWhatsAppRoute && (
+              <div className="px-2 pt-2 md:px-3 md:pt-3">
+                <header className="flex h-14 items-center justify-between rounded-xl bg-[var(--brand)] px-3 text-white shadow-sm md:px-4">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      className="hidden rounded-full p-2 text-white/90 hover:bg-white/15 md:inline-flex"
+                      onClick={toggleSidebar}
+                      aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
+                    >
+                      {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
+                    </button>
+                    <div className="md:hidden">
+                      <Link href="/dashboard" className="inline-flex items-center gap-2 text-white">
+                        <Image src="/brand/logo-mark.svg" alt="" width={24} height={24} />
+                        <span className="font-display text-lg font-semibold">Campaignly.AI</span>
+                      </Link>
+                    </div>
+                    <div className="hidden truncate text-sm text-white/80 md:block">
+                      Signed in as <span className="font-medium text-white">{user.name}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 sm:gap-3">
+                    <Link
+                      href="/dashboard"
+                      className="relative rounded-full p-2 text-white/90 hover:bg-white/15 md:hidden"
+                    >
+                      <LayoutDashboard className="h-5 w-5" />
+                    </Link>
+                    <Link
+                      href="/dashboard/settings"
+                      className="relative rounded-full p-2 text-white/90 hover:bg-white/15"
+                    >
+                      <Bell className="h-5 w-5" />
+                    </Link>
+                    <ProfileMenu user={user} logout={logout} variant="brand" />
+                  </div>
+                </header>
+              </div>
             )}
-            {links.map((l) => {
-              const Icon = l.icon;
-              const active = pathname === l.href;
-              return (
+
+            <div className="flex gap-2 overflow-x-auto border-b border-[var(--line)] bg-white px-3 py-2 md:hidden">
+              {ownerLinks.map((l) => (
                 <Link
                   key={l.href}
                   href={l.href}
-                  title={l.label}
                   className={cn(
-                    "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition",
-                    collapsed && "justify-center px-2",
-                    active ? "bg-teal-700 text-white" : "text-slate-600 hover:bg-teal-50"
+                    "whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold",
+                    pathname === l.href ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-600"
                   )}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!collapsed && l.label}
+                  {l.label}
                 </Link>
-              );
-            })}
-          </nav>
-          <button
-            onClick={logout}
-            title="Log out"
-            className={cn(
-              "btn-secondary mt-4 w-full",
-              collapsed ? "justify-center px-2" : "justify-start"
-            )}
-          >
-            <LogOut className="h-4 w-4 shrink-0" />
-            {!collapsed && "Log out"}
-          </button>
-        </aside>
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 items-center justify-between border-b border-[var(--line)] bg-white/80 px-4 backdrop-blur md:px-6">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="hidden rounded-lg p-2 text-slate-600 hover:bg-teal-50 md:inline-flex"
-                onClick={toggleSidebar}
-                aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
-              >
-                {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
-              </button>
-              <div className="md:hidden">
-                <Link href="/dashboard" className="inline-flex items-center gap-2">
-                  <Image src="/brand/logo-mark.svg" alt="" width={24} height={24} />
-                  <span className="font-display text-lg font-semibold text-teal-900">Campaignly.AI</span>
-                </Link>
-              </div>
-              <div className="hidden text-sm text-slate-500 md:block">
-                Signed in as <span className="font-medium text-slate-800">{user.name}</span>
-              </div>
+              ))}
             </div>
-            <div className="flex items-center gap-3">
-              <Link href="/dashboard" className="relative rounded-lg p-2 hover:bg-teal-50 md:hidden">
-                <LayoutDashboard className="h-5 w-5 text-teal-800" />
-              </Link>
-              <Link href="/dashboard/settings" className="relative rounded-lg p-2 hover:bg-teal-50">
-                <Bell className="h-5 w-5 text-slate-600" />
-              </Link>
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">
-                {user.name.slice(0, 1).toUpperCase()}
-              </div>
-            </div>
-          </header>
 
-          <div className="flex gap-2 overflow-x-auto border-b border-[var(--line)] bg-white px-3 py-2 md:hidden">
-            {ownerLinks.map((l) => (
-              <Link
-                key={l.href}
-                href={l.href}
-                className={cn(
-                  "whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold",
-                  pathname === l.href ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-600"
-                )}
-              >
-                {l.label}
-              </Link>
-            ))}
+            <main className={cn("flex-1 p-4 md:p-6", isWhatsAppRoute && "p-0 md:p-0")}>{children}</main>
           </div>
-
-          <main className="flex-1 p-4 md:p-6">{children}</main>
         </div>
       </div>
-    </div>
+    </DashboardChromeContext.Provider>
   );
 }
 
@@ -221,12 +341,14 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
+    <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      <div className="min-w-0 flex-1">
         <h1 className="font-display text-3xl font-semibold tracking-tight text-teal-950">{title}</h1>
-        {description && <p className="mt-1 max-w-2xl text-sm text-slate-600">{description}</p>}
+        {description && (
+          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">{description}</p>
+        )}
       </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap gap-2 lg:pt-1">{actions}</div>}
     </div>
   );
 }

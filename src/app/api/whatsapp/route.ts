@@ -16,6 +16,7 @@ import {
   processDueJobs,
   releaseToAi,
   sendOwnerMessage,
+  startChatByPhone,
   takeoverConversation,
 } from "@/lib/services/whatsapp";
 
@@ -74,8 +75,10 @@ const messageSchema = z.object({
     "release_to_ai",
     "send_owner",
     "run_followups",
+    "start_chat",
   ]),
   content: z.string().optional(),
+  phone: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -91,6 +94,37 @@ export async function POST(req: Request) {
     if (data.action === "disconnect") {
       const snapshot = await disconnectWhatsApp(session.id);
       return jsonOk({ connection: snapshot, message: "WhatsApp disconnected." });
+    }
+
+    if (data.action === "start_chat") {
+      const phone = (data.phone || data.content || "").trim();
+      if (!phone) return jsonError("Phone number required");
+      try {
+        const result = await startChatByPhone(session.id, phone);
+        const conversations = await prisma.whatsAppConversation.findMany({
+          where: { userId: session.id },
+          include: {
+            lead: true,
+            messages: { orderBy: { createdAt: "asc" } },
+            nurtureJobs: {
+              where: { status: { in: ["queued", "held"] } },
+              orderBy: { dueAt: "asc" },
+              take: 5,
+            },
+          },
+          orderBy: { lastMessageAt: "desc" },
+        });
+        return jsonOk({
+          conversation: result.conversation,
+          created: result.created,
+          conversations,
+          message: result.created
+            ? `Started chat with ${result.conversation.lead.phone}`
+            : `Opened existing chat with ${result.conversation.lead.phone}`,
+        });
+      } catch (err) {
+        return jsonError(err instanceof Error ? err.message : "Could not start chat", 400);
+      }
     }
 
     if (data.action === "run_followups") {

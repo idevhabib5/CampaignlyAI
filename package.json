@@ -12,7 +12,10 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma db push --force-reset && tsx prisma/seed.ts",
-    "setup": "prisma db push && tsx prisma/seed.ts"
+    "setup": "prisma db push && tsx prisma/seed.ts",
+    "test:whatsapp-engine": "tsx --test src/lib/services/whatsapp/engine/engine.test.ts",
+    "test:ads": "tsx --test src/lib/services/ads/ads.test.ts src/lib/services/ads/ads-api.test.ts",
+    "probe:ads-research": "tsx scripts/probe-ads-research.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",

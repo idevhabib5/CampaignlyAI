@@ -4,7 +4,13 @@ import { FormEvent, useState } from "react";
 import { MarketingFooter, MarketingNav } from "@/components/marketing-shell";
 
 export default function ContactPage() {
-  const [form, setForm] = useState({ name: "", email: "", company: "", message: "" });
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    company: "",
+    message: "",
+    consent: false,
+  });
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -63,7 +69,17 @@ export default function ContactPage() {
                 onChange={(e) => setForm({ ...form, message: e.target.value })}
               />
             </div>
-            <button className="btn-primary w-full" disabled={loading}>
+            <label className="flex items-start gap-2 text-sm text-slate-600">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={form.consent}
+                onChange={(e) => setForm({ ...form, consent: e.target.checked })}
+                required
+              />
+              <span>I agree to be contacted about Campaignly.AI and accept the privacy policy.</span>
+            </label>
+            <button className="btn-primary w-full" disabled={loading || !form.consent}>
               {loading ? "Sending..." : "Send message"}
             </button>
           </form>

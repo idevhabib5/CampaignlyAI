@@ -5,6 +5,8 @@ import { randomBytes } from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import {
+  MIN_PASSWORD_LENGTH,
+  assertPasswordPolicy,
   createSessionToken,
   hashPassword,
   setSessionCookie,
@@ -15,7 +17,7 @@ import { handleApiError, jsonError, jsonOk } from "@/lib/api";
 const registerSchema = z.object({
   name: z.string().min(2),
   email: z.string().email(),
-  password: z.string().min(6),
+  password: z.string().min(MIN_PASSWORD_LENGTH),
   businessName: z.string().min(2).optional(),
 });
 
@@ -30,7 +32,7 @@ const resetRequestSchema = z.object({
 
 const resetPasswordSchema = z.object({
   token: z.string().min(10),
-  password: z.string().min(6),
+  password: z.string().min(MIN_PASSWORD_LENGTH),
 });
 
 export async function POST(req: Request) {
@@ -40,6 +42,7 @@ export async function POST(req: Request) {
 
     if (action === "register") {
       const data = registerSchema.parse(body);
+      assertPasswordPolicy(data.password);
       const existing = await prisma.user.findUnique({ where: { email: data.email.toLowerCase() } });
       if (existing) return jsonError("Email already registered", 409);
 
@@ -117,55 +120,11 @@ export async function POST(req: Request) {
     }
 
     if (action === "google") {
-      // Mock Google OAuth — no real Google credentials required
-      const email = "google.demo@campaignly.ai";
-      let user = await prisma.user.findUnique({
-        where: { email },
-        include: { business: true },
-      });
-
-      if (!user) {
-        user = await prisma.user.create({
-          data: {
-            email,
-            name: "Google Demo User",
-            passwordHash: await hashPassword(randomBytes(16).toString("hex")),
-            role: "OWNER",
-            subscription: {
-              create: {
-                plan: "TRIAL",
-                status: "TRIALING",
-                trialEndsAt: new Date(Date.now() + 14 * 86400000),
-              },
-            },
-            business: {
-              create: {
-                businessName: "Google Demo Studio",
-                industry: "Fitness",
-                onboardingStep: 1,
-                onboardingComplete: false,
-              },
-            },
-          },
-          include: { business: true },
-        });
-      }
-
-      const token = await createSessionToken({
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-      });
-      await setSessionCookie(token);
-
-      const redirectTo = user.business?.onboardingComplete ? "/dashboard" : "/onboarding";
-      return jsonOk({
-        user: { id: user.id, email: user.email, name: user.name, role: user.role },
-        redirectTo,
-        mock: true,
-        message: "Signed in with mock Google OAuth",
-      });
+      // Real Google OAuth starts at GET /api/auth/google (browser redirect).
+      return jsonError(
+        "Use Continue with Google — it redirects to /api/auth/google",
+        400
+      );
     }
 
     if (action === "request_password_reset") {
@@ -202,6 +161,7 @@ export async function POST(req: Request) {
 
     if (action === "reset_password") {
       const data = resetPasswordSchema.parse(body);
+      assertPasswordPolicy(data.password);
       const record = await prisma.passwordResetToken.findUnique({ where: { token: data.token } });
       if (!record || record.used || record.expiresAt < new Date()) {
         return jsonError("Invalid or expired reset token", 400);

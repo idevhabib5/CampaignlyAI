@@ -4,13 +4,21 @@ import { FormEvent, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BRAND_TONES, COMMUNICATION_STYLES, INDUSTRIES, parseJson } from "@/lib/utils";
+import {
+  BRAND_FONTS,
+  BRAND_TONES,
+  COMMUNICATION_STYLES,
+  INDUSTRIES,
+  parseJson,
+} from "@/lib/utils";
 
 type Business = {
   businessName: string;
   industry: string;
+  industryOther: string | null;
   category: string | null;
   brandTone: string;
+  brandFont: string;
   communicationStyle: string;
   targetAudience: string | null;
   website: string | null;
@@ -46,8 +54,10 @@ export default function OnboardingPage() {
   const [form, setForm] = useState({
     businessName: "",
     industry: "Fitness",
+    industryOther: "",
     category: "",
     brandTone: "professional",
+    brandFont: "system",
     communicationStyle: "friendly",
     targetAudience: "",
     website: "",
@@ -73,8 +83,10 @@ export default function OnboardingPage() {
           setForm({
             businessName: b.businessName || "",
             industry: b.industry || "Fitness",
+            industryOther: b.industryOther || "",
             category: b.category || "",
             brandTone: b.brandTone || "professional",
+            brandFont: b.brandFont || "system",
             communicationStyle: b.communicationStyle || "friendly",
             targetAudience: b.targetAudience || "",
             website: b.website || "",
@@ -112,8 +124,10 @@ export default function OnboardingPage() {
         body: JSON.stringify({
           businessName: form.businessName,
           industry: form.industry,
+          industryOther: form.industryOther || undefined,
           category: form.category,
           brandTone: form.brandTone,
+          brandFont: form.brandFont,
           communicationStyle: form.communicationStyle,
           targetAudience: form.targetAudience,
           website: form.website,
@@ -242,6 +256,18 @@ export default function OnboardingPage() {
                   ))}
                 </select>
               </div>
+              {form.industry === "Other" && (
+                <div>
+                  <label className="label">Describe your industry</label>
+                  <input
+                    className="input"
+                    required
+                    placeholder="e.g. Pet grooming"
+                    value={form.industryOther}
+                    onChange={(e) => setForm({ ...form, industryOther: e.target.value })}
+                  />
+                </div>
+              )}
               <div>
                 <label className="label">Service category</label>
                 <input
@@ -281,6 +307,20 @@ export default function OnboardingPage() {
                     onChange={(e) => setForm({ ...form, communicationStyle: e.target.value })}
                   >
                     {COMMUNICATION_STYLES.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Brand font</label>
+                  <select
+                    className="input"
+                    value={form.brandFont}
+                    onChange={(e) => setForm({ ...form, brandFont: e.target.value })}
+                  >
+                    {BRAND_FONTS.map((t) => (
                       <option key={t.value} value={t.value}>
                         {t.label}
                       </option>

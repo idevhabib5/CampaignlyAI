@@ -6,6 +6,7 @@ import { isLiveOnboardingAiConfigured } from "@/lib/services/ai";
 import { BusinessProfileForm } from "./business-profile-form";
 import { MetaIntegrationsCard } from "./meta-integrations";
 import { WhatsAppIntegrationsCard } from "./whatsapp-integrations";
+import { AiStatusCard } from "./ai-status-card";
 
 export default async function SettingsPage() {
   const user = await getCurrentUser();
@@ -77,6 +78,8 @@ export default async function SettingsPage() {
               : null
           }
         />
+
+        <AiStatusCard initialLive={liveAi} />
 
         <MetaIntegrationsCard />
 

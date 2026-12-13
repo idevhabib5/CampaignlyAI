@@ -155,12 +155,169 @@ function getGroqKey() {
   return process.env.GROQ_API_KEY?.trim() || "";
 }
 
+/** Production default — gemini-2.5-flash is blocked for many new keys. */
 function geminiModel() {
-  return process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  return process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+}
+
+function geminiModelCandidates() {
+  const primary = geminiModel();
+  const extras = (process.env.GEMINI_MODEL_FALLBACKS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const defaults = [
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash",
+    "gemini-flash-latest",
+    "gemini-2.5-flash-lite",
+  ];
+  return [...new Set([primary, ...extras, ...defaults])];
 }
 
 function groqModel() {
-  return process.env.GROQ_MODEL || "openai/gpt-oss-20b";
+  return process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-20b";
+}
+
+function groqModelCandidates() {
+  const primary = groqModel();
+  const defaults = ["openai/gpt-oss-20b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
+  return [...new Set([primary, ...defaults])];
+}
+
+const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 45_000);
+const AI_RETRIES = Math.max(0, Number(process.env.AI_RETRIES || 1));
+
+function delay(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function withRetries<T>(fn: () => Promise<T>, label: string): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= AI_RETRIES; attempt++) {
+    try {
+      return await withTimeout(fn(), AI_TIMEOUT_MS, label);
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const retryable = /timed out|429|503|500|high demand|unavailable|ECONNRESET|fetch failed/i.test(
+        msg
+      );
+      if (!retryable || attempt === AI_RETRIES) break;
+      await delay(400 * (attempt + 1));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+async function geminiJsonText(params: {
+  system: string;
+  user: string;
+  temperature?: number;
+}): Promise<{ text: string; model: string }> {
+  const apiKey = getGeminiKey();
+  if (!apiKey) throw new Error("GEMINI_API_KEY not set");
+
+  const errors: string[] = [];
+  for (const modelName of geminiModelCandidates()) {
+    try {
+      const text = await withRetries(async () => {
+        const genAI = new GoogleGenerativeAI(apiKey);
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          generationConfig: {
+            temperature: params.temperature ?? 0.4,
+            responseMimeType: "application/json",
+          },
+        });
+        const result = await model.generateContent(
+          `${params.system}\n\n${params.user}`
+        );
+        return result.response.text() || "{}";
+      }, `Gemini(${modelName})`);
+      return { text, model: modelName };
+    } catch (err) {
+      errors.push(`${modelName}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  throw new Error(`Gemini failed across models. ${errors.join(" | ")}`);
+}
+
+async function groqJsonText(params: {
+  system: string;
+  user: string;
+  temperature?: number;
+}): Promise<{ text: string; model: string }> {
+  const apiKey = getGroqKey();
+  if (!apiKey) throw new Error("GROQ_API_KEY not set");
+
+  const errors: string[] = [];
+  for (const modelName of groqModelCandidates()) {
+    try {
+      const text = await withRetries(async () => {
+        const groq = new Groq({ apiKey });
+        const completion = await groq.chat.completions.create({
+          model: modelName,
+          temperature: params.temperature ?? 0.4,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: params.system },
+            { role: "user", content: params.user },
+          ],
+        });
+        return completion.choices[0]?.message?.content || "{}";
+      }, `Groq(${modelName})`);
+      return { text, model: modelName };
+    } catch (err) {
+      errors.push(`${modelName}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  throw new Error(`Groq failed across models. ${errors.join(" | ")}`);
+}
+
+async function liveJsonText(params: {
+  system: string;
+  user: string;
+  temperature?: number;
+}): Promise<{ text: string; source: "gemini" | "groq"; model: string }> {
+  const errors: string[] = [];
+  if (getGeminiKey()) {
+    try {
+      const r = await geminiJsonText(params);
+      return { ...r, source: "gemini" };
+    } catch (err) {
+      errors.push(`Gemini: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (getGroqKey()) {
+    try {
+      const r = await groqJsonText(params);
+      return { ...r, source: "groq" };
+    } catch (err) {
+      errors.push(`Groq: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (!getGeminiKey() && !getGroqKey()) {
+    throw new Error(
+      "No live AI key configured. Set GEMINI_API_KEY and/or GROQ_API_KEY with USE_MOCK_AI=false."
+    );
+  }
+  throw new Error(`All AI providers failed. ${errors.join(" | ")}`);
 }
 
 /** True when live AI is enabled and at least one provider key exists. */
@@ -174,6 +331,67 @@ export function isLiveOnboardingAiConfigured() {
 
 export function isLiveAdsAiConfigured() {
   return isLiveOnboardingAiConfigured();
+}
+
+export function getAiRuntimeConfig() {
+  return {
+    mock: isMockAiEnabled(),
+    live: isLiveOnboardingAiConfigured(),
+    geminiConfigured: Boolean(getGeminiKey()),
+    groqConfigured: Boolean(getGroqKey()),
+    geminiModel: geminiModel(),
+    groqModel: groqModel(),
+    timeoutMs: AI_TIMEOUT_MS,
+    retries: AI_RETRIES,
+  };
+}
+
+/** Lightweight provider probe for settings / ops (does not leak keys). */
+export async function probeAiProviders(): Promise<{
+  live: boolean;
+  mock: boolean;
+  gemini: { configured: boolean; ok: boolean; model?: string; error?: string };
+  groq: { configured: boolean; ok: boolean; model?: string; error?: string };
+}> {
+  const mock = isMockAiEnabled();
+  const result = {
+    live: isLiveOnboardingAiConfigured(),
+    mock,
+    gemini: { configured: Boolean(getGeminiKey()), ok: false as boolean, model: undefined as string | undefined, error: undefined as string | undefined },
+    groq: { configured: Boolean(getGroqKey()), ok: false as boolean, model: undefined as string | undefined, error: undefined as string | undefined },
+  };
+
+  if (mock) return result;
+
+  if (result.gemini.configured) {
+    try {
+      const r = await geminiJsonText({
+        system: "Return JSON only.",
+        user: 'Return {"ok":true}',
+        temperature: 0,
+      });
+      result.gemini.ok = true;
+      result.gemini.model = r.model;
+    } catch (err) {
+      result.gemini.error = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  if (result.groq.configured) {
+    try {
+      const r = await groqJsonText({
+        system: "Return JSON only.",
+        user: 'Return {"ok":true}',
+        temperature: 0,
+      });
+      result.groq.ok = true;
+      result.groq.model = r.model;
+    } catch (err) {
+      result.groq.error = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  return result;
 }
 
 export type OnboardingRecommendationInput = {
@@ -257,53 +475,23 @@ function normalizeOnboardingJson(
 async function getRecommendationsFromGemini(
   data: OnboardingRecommendationInput
 ): Promise<OnboardingRecommendations> {
-  const apiKey = getGeminiKey();
-  if (!apiKey) throw new Error("GEMINI_API_KEY not set");
-
-  const modelName = geminiModel();
-  const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({
-    model: modelName,
-    generationConfig: {
-      temperature: 0.4,
-      responseMimeType: "application/json",
-    },
+  const { text, model } = await geminiJsonText({
+    system: ONBOARDING_SYSTEM_PROMPT,
+    user: `Business profile:\n${buildOnboardingUserPayload(data)}`,
+    temperature: 0.4,
   });
-
-  const prompt = `${ONBOARDING_SYSTEM_PROMPT}
-
-Business profile:
-${buildOnboardingUserPayload(data)}`;
-
-  const result = await model.generateContent(prompt);
-  const raw = result.response.text() || "{}";
-  return normalizeOnboardingJson(raw, data, "gemini", modelName);
+  return normalizeOnboardingJson(text, data, "gemini", model);
 }
 
 async function getRecommendationsFromGroq(
   data: OnboardingRecommendationInput
 ): Promise<OnboardingRecommendations> {
-  const apiKey = getGroqKey();
-  if (!apiKey) throw new Error("GROQ_API_KEY not set");
-
-  const modelName = groqModel();
-  const groq = new Groq({ apiKey });
-
-  const completion = await groq.chat.completions.create({
-    model: modelName,
+  const { text, model } = await groqJsonText({
+    system: ONBOARDING_SYSTEM_PROMPT,
+    user: `Business profile:\n${buildOnboardingUserPayload(data)}`,
     temperature: 0.4,
-    response_format: { type: "json_object" },
-    messages: [
-      { role: "system", content: ONBOARDING_SYSTEM_PROMPT },
-      {
-        role: "user",
-        content: `Business profile:\n${buildOnboardingUserPayload(data)}`,
-      },
-    ],
   });
-
-  const raw = completion.choices[0]?.message?.content || "{}";
-  return normalizeOnboardingJson(raw, data, "groq", modelName);
+  return normalizeOnboardingJson(text, data, "groq", model);
 }
 
 /**
@@ -480,50 +668,21 @@ function normalizeGeneratedAd(
 }
 
 async function generateAdFromGemini(input: AdGenerationInput): Promise<GeneratedAd> {
-  const apiKey = getGeminiKey();
-  if (!apiKey) throw new Error("GEMINI_API_KEY not set");
-
-  const modelName = geminiModel();
-  const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({
-    model: modelName,
-    generationConfig: {
-      temperature: 0.5,
-      responseMimeType: "application/json",
-    },
+  const { text, model } = await geminiJsonText({
+    system: AD_SYSTEM_PROMPT,
+    user: `Brief:\n${buildAdUserPayload(input)}`,
+    temperature: 0.5,
   });
-
-  const prompt = `${AD_SYSTEM_PROMPT}
-
-Brief:
-${buildAdUserPayload(input)}`;
-
-  const result = await model.generateContent(prompt);
-  return normalizeGeneratedAd(result.response.text() || "{}", input, "gemini", modelName);
+  return normalizeGeneratedAd(text, input, "gemini", model);
 }
 
 async function generateAdFromGroq(input: AdGenerationInput): Promise<GeneratedAd> {
-  const apiKey = getGroqKey();
-  if (!apiKey) throw new Error("GROQ_API_KEY not set");
-
-  const modelName = groqModel();
-  const groq = new Groq({ apiKey });
-  const completion = await groq.chat.completions.create({
-    model: modelName,
+  const { text, model } = await groqJsonText({
+    system: AD_SYSTEM_PROMPT,
+    user: `Brief:\n${buildAdUserPayload(input)}`,
     temperature: 0.5,
-    response_format: { type: "json_object" },
-    messages: [
-      { role: "system", content: AD_SYSTEM_PROMPT },
-      { role: "user", content: `Brief:\n${buildAdUserPayload(input)}` },
-    ],
   });
-
-  return normalizeGeneratedAd(
-    completion.choices[0]?.message?.content || "{}",
-    input,
-    "groq",
-    modelName
-  );
+  return normalizeGeneratedAd(text, input, "groq", model);
 }
 
 function mockGenerateAdContent(input: AdGenerationInput): GeneratedAd {
@@ -645,21 +804,39 @@ function buildPrimaryText(opts: {
   }\n\nTap Learn More to get started today.`;
 }
 
-export async function runCampaignDiagnostic(input: {
+const DIAGNOSTIC_SYSTEM_PROMPT = `You are Campaignly.AI's free campaign diagnostic analyst for Meta advertisers.
+Return JSON only with keys:
+- score (integer 0-100): overall readiness of their Meta advertising workflow
+- findings (array of exactly 3 short strings): concrete gaps or strengths
+- objective (string): one recommended Meta campaign objective for their next launch
+- recommendations (array of 3-5 short actionable strings)
+Be honest and specific. No markdown.`;
+
+function fallbackDiagnostic(input: {
   industry: string;
   monthlySpend?: number;
   hasCreativeProcess?: boolean;
   tracksLeads?: boolean;
 }) {
-  await delay(500);
   let score = 55;
   if ((input.monthlySpend || 0) >= 500) score += 10;
   if (input.hasCreativeProcess) score += 15;
   if (input.tracksLeads) score += 15;
   score = Math.min(95, score);
-
   return {
     score,
+    findings: [
+      input.hasCreativeProcess
+        ? "Creative process exists — keep testing variations weekly."
+        : "Creative production looks ad-hoc — centralize briefs and assets.",
+      input.tracksLeads
+        ? "Lead tracking is in place — connect WhatsApp nurturing next."
+        : "Lead follow-up is unclear — sync Meta leads into one inbox.",
+      (input.monthlySpend || 0) >= 500
+        ? "Spend level supports structured testing."
+        : "Budget is light — start with one offer and one audience.",
+    ],
+    objective: "LEAD_GENERATION",
     recommendations: [
       score < 70
         ? "Your Meta workflow looks fragmented — automate creative + deployment in one place."
@@ -668,9 +845,91 @@ export async function runCampaignDiagnostic(input: {
       "Add WhatsApp follow-up within 5 minutes of lead capture to lift conversion.",
       "Sync campaign metrics daily and pause underperforming ads after 72 hours.",
     ],
+    source: "fallback" as const,
   };
 }
 
-function delay(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
+export async function runCampaignDiagnostic(input: {
+  industry: string;
+  monthlySpend?: number;
+  hasCreativeProcess?: boolean;
+  tracksLeads?: boolean;
+  businessName?: string;
+}) {
+  if (isMockAiEnabled()) {
+    await delay(300);
+    return fallbackDiagnostic(input);
+  }
+
+  try {
+    const { text, source, model } = await liveJsonText({
+      system: DIAGNOSTIC_SYSTEM_PROMPT,
+      user: JSON.stringify(input, null, 2),
+      temperature: 0.3,
+    });
+    const parsed = parseJsonLoose(text);
+    const scoreNum = Number(parsed.score);
+    const score =
+      Number.isFinite(scoreNum) && scoreNum >= 0 && scoreNum <= 100
+        ? Math.round(scoreNum)
+        : fallbackDiagnostic(input).score;
+    const findings = Array.isArray(parsed.findings)
+      ? parsed.findings.map(String).filter(Boolean).slice(0, 3)
+      : fallbackDiagnostic(input).findings;
+    const recommendations = Array.isArray(parsed.recommendations)
+      ? parsed.recommendations.map(String).filter(Boolean).slice(0, 5)
+      : fallbackDiagnostic(input).recommendations;
+    while (findings.length < 3) findings.push(fallbackDiagnostic(input).findings[findings.length]);
+
+    return {
+      score,
+      findings,
+      objective: String(parsed.objective || "LEAD_GENERATION"),
+      recommendations,
+      source,
+      model,
+    };
+  } catch {
+    return fallbackDiagnostic(input);
+  }
+}
+
+/**
+ * Grounded WhatsApp assistant reply (M06). Uses live Gemini→Groq when configured.
+ */
+export async function generateGroundedWhatsAppReply(params: {
+  inbound: string;
+  businessName: string;
+  industry: string;
+  services?: string | null;
+  location?: string | null;
+  brandTone?: string | null;
+  fallback: string;
+}): Promise<{ content: string; source: "gemini" | "groq" | "mock"; model?: string }> {
+  if (!isLiveOnboardingAiConfigured()) {
+    return { content: params.fallback, source: "mock" };
+  }
+
+  const system = `You are a WhatsApp assistant for ${params.businessName} (${params.industry}).
+Only answer using the business facts below. If unknown, say you will have the team follow up.
+Keep replies under 60 words, conversational, WhatsApp-friendly.
+Return JSON only: {"reply":"..."}.
+Facts:
+- Services: ${params.services || "general offerings"}
+- Location: ${params.location || "local"}
+- Tone: ${params.brandTone || "friendly professional"}`;
+
+  try {
+    const { text, source, model } = await liveJsonText({
+      system,
+      user: `Lead message: ${params.inbound}`,
+      temperature: 0.4,
+    });
+    const parsed = parseJsonLoose(text);
+    const reply = String(parsed.reply || "").trim();
+    if (!reply) return { content: params.fallback, source: "mock" };
+    return { content: reply, source, model };
+  } catch {
+    return { content: params.fallback, source: "mock" };
+  }
 }

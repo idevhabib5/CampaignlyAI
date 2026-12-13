@@ -22,17 +22,19 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  business       BusinessProfile?
-  creatives      AdCreative[]
-  mediaAssets    MediaAsset[]
-  campaigns      Campaign[]
-  leads          Lead[]
+  business            BusinessProfile?
+  creatives           AdCreative[]
+  mediaAssets         MediaAsset[]
+  campaigns           Campaign[]
+  leads               Lead[]
   conversations       WhatsAppConversation[]
   subscription        Subscription?
   notifications       Notification[]
   metaConnection      MetaConnection?
   whatsAppConnection  WhatsAppConnection?
   nurtureJobs         NurtureJob[]
+  adResearchItems     AdResearchItem[]
+  industryTemplates   IndustryTemplate[]
 }
 
 model BusinessProfile {
@@ -42,6 +44,7 @@ model BusinessProfile {
   industry            String
   category            String?
   brandTone           String   @default("professional")
+  brandFont           String   @default("system")
   communicationStyle  String   @default("friendly")
   targetAudience      String?
   website             String?
@@ -49,6 +52,7 @@ model BusinessProfile {
   services            String?
   brandColors         String?
   logoUrl             String?
+  industryOther       String?
   onboardingStep      Int      @default(1)
   onboardingComplete  Boolean  @default(false)
   aiRecommendations   String?
@@ -59,23 +63,165 @@ model BusinessProfile {
 }
 
 model AdCreative {
-  id               String   @id @default(cuid())
-  userId           String
-  headline         String
-  primaryText      String
-  description      String?
-  cta              String   @default("Learn More")
-  variations       String?
-  audienceConfig   String?
-  complianceScore  Int      @default(85)
-  complianceNotes  String?
-  status           String   @default("draft")
-  templateId       String?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id                  String   @id @default(cuid())
+  userId              String
+  headline            String
+  primaryText         String
+  description         String?
+  cta                 String   @default("Learn More")
+  variations          String?
+  audienceConfig      String?
+  complianceScore     Int      @default(85)
+  complianceNotes     String?
+  complianceStatus    String   @default("pass") // pass | warn | fail
+  status              String   @default("draft")
+  templateId          String?
+  strategyName        String?
+  marketingAngle      String?
+  hookType            String?
+  hook                String?
+  creativeConcept     String?
+  visualDirection     String?
+  researchContextJson String?
+  generationMetaJson  String?
+  metaAdId            String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   campaigns Campaign[]
+}
+
+model IndustryTemplate {
+  id                 String   @id @default(cuid())
+  userId             String? // null = system template
+  slug               String
+  name               String
+  industry           String
+  audiencesJson      String // JSON array
+  problemsJson       String
+  desiresJson        String
+  anglesJson         String
+  hookCategoriesJson String
+  offerTypesJson     String
+  ctasJson           String
+  creativeFormatsJson String
+  funnelStrategiesJson String
+  complianceNotesJson String
+  isSystem           Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, slug])
+  @@index([industry])
+}
+
+model AdResearchItem {
+  id              String    @id @default(cuid())
+  userId          String // owning tenant
+  sourceType      String // META_AD_LIBRARY | META_INSIGHTS | MANUAL | EXTERNAL
+  externalId      String?
+  name            String?
+  industry        String?
+  subIndustry     String?
+  advertiser      String?
+  headline        String?
+  primaryText     String?
+  description     String?
+  cta             String?
+  creativeUrl     String?
+  sourceUrl       String?
+  country         String?
+  platformsJson   String? // JSON array
+  creativeFormat  String? // static | video | carousel | ugc | testimonial | demonstration
+  language        String?  @default("en")
+  notes           String?
+  status          String    @default("active") // active | archived | reviewed
+  reviewedAt      DateTime?
+  researchScore   Int? // Creative Research Score 0-100
+  verifiedScore   Int? // Verified Performance Score 0-100 (only with metrics)
+  evidenceType    String    @default("public_observation") // public_observation | verified_performance | ai_assessment | third_party
+  rawPayloadJson  String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user         User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analysis     AdResearchAnalysis?
+  performance  AdResearchPerformance?
+  embedding    AdEmbedding?
+
+  @@index([userId, industry])
+  @@index([userId, sourceType])
+  @@index([userId, status])
+  @@unique([userId, sourceType, externalId])
+}
+
+model AdResearchAnalysis {
+  id              String   @id @default(cuid())
+  researchItemId  String   @unique
+  variablesJson   String // structured extraction with confidence/evidence
+  extractedAt     DateTime @default(now())
+  model           String?
+  source          String? // gemini | groq | rules
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  researchItem AdResearchItem @relation(fields: [researchItemId], references: [id], onDelete: Cascade)
+}
+
+model AdResearchPerformance {
+  id               String   @id @default(cuid())
+  researchItemId   String   @unique
+  objective        String?
+  currency         String?  @default("AUD")
+  periodStart      DateTime?
+  periodEnd        DateTime?
+  spend            Float?
+  impressions      Int?
+  reach            Int?
+  frequency        Float?
+  clicks           Int?
+  ctr              Float?
+  cpc              Float?
+  cpm              Float?
+  leads            Int?
+  costPerLead      Float?
+  purchases        Int?
+  cpa              Float?
+  conversionValue  Float?
+  roas             Float?
+  source           String   @default("meta_insights")
+  sufficientData   Boolean  @default(false)
+  syncedAt         DateTime @default(now())
+  metricsJson      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  researchItem AdResearchItem @relation(fields: [researchItemId], references: [id], onDelete: Cascade)
+}
+
+model AdEmbedding {
+  id             String   @id @default(cuid())
+  researchItemId String   @unique
+  embedText      String
+  vectorJson     String // JSON number[]
+  dimensions     Int
+  industry       String?
+  objective      String?
+  hookCategory   String?
+  creativeFormat String?
+  funnelStage    String?
+  language       String?
+  evidenceType   String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  researchItem AdResearchItem @relation(fields: [researchItemId], references: [id], onDelete: Cascade)
+
+  @@index([industry])
+  @@index([evidenceType])
 }
 
 model MediaAsset {
@@ -270,7 +416,7 @@ model NurtureJob {
 model Subscription {
   id                   String    @id @default(cuid())
   userId               String    @unique
-  plan                 String    @default("TRIAL") // TRIAL | STARTER | PRO | AGENCY
+  plan                 String    @default("TRIAL") // TRIAL | STARTER | GROWTH | PRO
   status               String    @default("TRIALING") // TRIALING | ACTIVE | PAST_DUE | CANCELED
   stripeCustomerId     String?
   stripeSubscriptionId String?

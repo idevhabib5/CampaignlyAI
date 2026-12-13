@@ -70,17 +70,17 @@ export function LeadInsightsDrawer({
         className="absolute inset-0 z-20 bg-teal-950/20"
         onClick={onClose}
       />
-      <aside className="absolute inset-y-0 right-0 z-30 flex w-[min(100%,22rem)] flex-col border-l border-[var(--line)] bg-white shadow-xl">
+      <aside className="absolute inset-y-2 right-2 z-30 flex w-[min(100%,22rem)] flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
           <div>
-            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <div className="text-xs font-semibold uppercase tracking-wide text-teal-700/70">
               Lead insights
             </div>
             <div className="font-semibold text-teal-950">{leadName}</div>
           </div>
           <button
             type="button"
-            className="rounded-lg p-2 text-slate-500 hover:bg-teal-50"
+            className="rounded-full p-2 text-teal-700 hover:bg-teal-50"
             onClick={onClose}
             aria-label="Close"
           >
@@ -89,8 +89,8 @@ export function LeadInsightsDrawer({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
-          <div className="rounded-xl bg-teal-50 p-3">
-            <div className="text-[11px] uppercase text-teal-700">Lead score</div>
+          <div className="rounded-2xl bg-teal-50 p-3">
+            <div className="text-[11px] uppercase text-[var(--brand)]">Lead score</div>
             <div className="font-display text-3xl font-semibold text-teal-950">
               {leadScore}
               {typeof leadScoreDelta === "number" && (
@@ -108,43 +108,47 @@ export function LeadInsightsDrawer({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-lg bg-slate-50 p-3">
-              <div className="text-[11px] uppercase text-slate-500">Intent</div>
-              <div className="text-sm font-semibold text-slate-900">
+            <div className="rounded-2xl bg-[#f0f5f4] p-3">
+              <div className="text-[11px] uppercase text-teal-700/70">Intent</div>
+              <div className="text-sm font-semibold text-teal-950">
                 {intentLabel.replaceAll("_", " ")}
               </div>
-              <div className="text-xs text-slate-500">{intentConfidence}%</div>
+              <div className="text-xs text-teal-700/60">{intentConfidence}%</div>
             </div>
-            <div className="rounded-lg bg-slate-50 p-3">
-              <div className="text-[11px] uppercase text-slate-500">Sentiment</div>
-              <div className="text-sm font-semibold capitalize text-slate-900">{sentiment}</div>
-              <div className="text-xs text-slate-500">
+            <div className="rounded-2xl bg-[#f0f5f4] p-3">
+              <div className="text-[11px] uppercase text-teal-700/70">Sentiment</div>
+              <div className="text-sm font-semibold capitalize text-teal-950">{sentiment}</div>
+              <div className="text-xs text-teal-700/60">
                 {sentimentScore != null ? `score ${sentimentScore}` : "—"}
               </div>
             </div>
           </div>
 
-          <div className="rounded-lg bg-slate-50 p-3">
-            <div className="text-[11px] uppercase text-slate-500">Next follow-up</div>
-            <div className="text-sm font-semibold text-slate-900">
+          <div className="rounded-2xl bg-[#f0f5f4] p-3">
+            <div className="text-[11px] uppercase text-teal-700/70">Next follow-up</div>
+            <div className="text-sm font-semibold text-teal-950">
               {followUpDelayHours === 0 ? "Escalate / stop now" : `${followUpDelayHours}h`}
             </div>
             {escalateToOwner && (
-              <div className="mt-1 text-xs font-medium text-orange-700">Escalate to owner</div>
+              <div className="mt-1 text-xs font-medium text-[var(--accent)]">Escalate to owner</div>
             )}
           </div>
 
           <div className="flex flex-wrap gap-1.5">
-            <span className="badge bg-sky-50 text-sky-800">Window: {windowLabel}</span>
-            {doNotContact && <span className="badge bg-red-50 text-red-700">DNC</span>}
-            {optIn === false && <span className="badge bg-red-50 text-red-700">Opt-out</span>}
+            <span className="badge rounded-full bg-teal-50 text-teal-800">Window: {windowLabel}</span>
+            {doNotContact && (
+              <span className="badge rounded-full bg-orange-50 text-[var(--accent)]">DNC</span>
+            )}
+            {optIn === false && (
+              <span className="badge rounded-full bg-orange-50 text-[var(--accent)]">Opt-out</span>
+            )}
             {holdReason && (
-              <span className="badge bg-amber-50 text-amber-800">Held: {holdReason}</span>
+              <span className="badge rounded-full bg-teal-50 text-teal-800">Held: {holdReason}</span>
             )}
           </div>
 
           {breakdown && (
-            <div className="space-y-1 text-xs text-slate-600">
+            <div className="space-y-1 text-xs text-teal-800/80">
               <div>
                 Intent contribution:{" "}
                 <span className="font-semibold">{breakdown.intentContribution}</span>
@@ -162,15 +166,15 @@ export function LeadInsightsDrawer({
 
           {signals.length > 0 && (
             <div>
-              <div className="text-xs font-semibold uppercase text-slate-500">Signals</div>
+              <div className="text-xs font-semibold uppercase text-teal-700/70">Signals</div>
               <ul className="mt-2 flex flex-wrap gap-2">
                 {signals.map((s) => (
                   <li
                     key={s.id}
-                    className={`badge ${
+                    className={`badge rounded-full ${
                       s.weight >= 0
-                        ? "bg-emerald-50 text-emerald-800"
-                        : "bg-red-50 text-red-700"
+                        ? "bg-teal-50 text-teal-800"
+                        : "bg-orange-50 text-[var(--accent)]"
                     }`}
                   >
                     {s.label} ({s.weight >= 0 ? "+" : ""}

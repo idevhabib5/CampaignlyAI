@@ -12,6 +12,7 @@ const contactSchema = z.object({
   email: z.string().email(),
   company: z.string().optional(),
   message: z.string().min(5),
+  consent: z.literal(true),
 });
 
 const diagnosticSchema = z.object({
@@ -30,10 +31,23 @@ export async function POST(req: Request) {
 
     if (body.type === "contact") {
       const data = contactSchema.parse(body);
+
+      // FR-070: 60s dedupe / rate limit by email
+      const recent = await prisma.contactEnquiry.findFirst({
+        where: {
+          email: data.email.toLowerCase(),
+          createdAt: { gte: new Date(Date.now() - 60_000) },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      if (recent) {
+        return jsonError("Please wait a minute before sending another message.", 429);
+      }
+
       const enquiry = await prisma.contactEnquiry.create({
         data: {
           name: data.name,
-          email: data.email,
+          email: data.email.toLowerCase(),
           company: data.company,
           message: data.message,
           source: "contact",
@@ -60,7 +74,15 @@ export async function POST(req: Request) {
           recommendations: JSON.stringify(result.recommendations),
         },
       });
-      return jsonOk({ result: saved, recommendations: result.recommendations, score: result.score });
+      return jsonOk({
+        result: saved,
+        score: result.score,
+        findings: "findings" in result ? result.findings : undefined,
+        objective: "objective" in result ? result.objective : undefined,
+        recommendations: result.recommendations,
+        source: "source" in result ? result.source : undefined,
+        model: "model" in result ? result.model : undefined,
+      });
     }
 
     return jsonError("Unknown type", 400);

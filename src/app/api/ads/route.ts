@@ -40,6 +40,8 @@ const generateSchema = z.object({
 export async function POST(req: Request) {
   try {
     const session = await requireSession();
+    const { requireEntitlement } = await import("@/lib/entitlements");
+    await requireEntitlement(session.id, "generate_ad");
     const body = generateSchema.parse(await req.json());
     const business = await prisma.businessProfile.findUnique({ where: { userId: session.id } });
     if (!business?.onboardingComplete && !business?.businessName) {

@@ -1,17 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import { MarketingNav } from "@/components/marketing-shell";
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState("owner@fitstudio.demo");
-  const [password, setPassword] = useState("demo1234");
+  const [password, setPassword] = useState("demopassword1234");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+
+  useEffect(() => {
+    const fromGoogle = searchParams.get("error");
+    if (fromGoogle) setError(fromGoogle);
+  }, [searchParams]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -34,24 +40,10 @@ export default function LoginPage() {
     }
   }
 
-  async function continueWithGoogle() {
+  function continueWithGoogle() {
     setGoogleBusy(true);
     setError("");
-    try {
-      const res = await fetch("/api/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "google" }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Google sign-in failed");
-      router.push(data.redirectTo || "/onboarding");
-      router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Google sign-in failed");
-    } finally {
-      setGoogleBusy(false);
-    }
+    window.location.href = "/api/auth/google";
   }
 
   return (
@@ -108,16 +100,15 @@ export default function LoginPage() {
             disabled={googleBusy}
             onClick={continueWithGoogle}
           >
-            {googleBusy ? "Connecting..." : "Continue with Google"}
+            {googleBusy ? "Redirecting to Google..." : "Continue with Google"}
           </button>
           <p className="text-center text-[11px] text-slate-500">
-            Mock OAuth — creates/logs in <code>google.demo@campaignly.ai</code>
+            Uses your Google account · creates a workspace on first sign-in
           </p>
           <div className="rounded-lg bg-teal-50 p-3 text-xs text-teal-900">
             <div className="font-semibold">Demo accounts</div>
-            <div>owner@fitstudio.demo / demo1234</div>
-            <div>admin@campaignly.ai / demo1234</div>
-            <div>newbie@demo.com / demo1234</div>
+            <div>owner@fitstudio.demo / demopassword1234</div>
+            <div>admin@campaignly.ai / demopassword1234</div>
           </div>
         </form>
         <p className="mt-4 text-center text-sm text-slate-600">
@@ -128,5 +119,13 @@ export default function LoginPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-hero-mesh" />}>
+      <LoginForm />
+    </Suspense>
   );
 }

@@ -117,6 +117,11 @@ export async function POST(req: Request) {
     const session = await requireSession();
     const data = createSchema.parse(await req.json());
 
+    if (data.deploy) {
+      const { requireEntitlement } = await import("@/lib/entitlements");
+      await requireEntitlement(session.id, "deploy_campaign");
+    }
+
     if (data.specialAdCategory === "POLITICAL") {
       return jsonError("Political ads cannot be deployed (FR-086 / BR-001).", 400);
     }
@@ -419,7 +424,19 @@ export async function PATCH(req: Request) {
         },
         include: campaignInclude(),
       });
-      return jsonOk({ campaign: updated, metrics: result });
+
+      // Feedback loop: write AdResearchPerformance / verified score when thresholds met
+      let researchFeedback = null;
+      if (campaign.adCreativeId) {
+        try {
+          const { syncInsightsForCampaign } = await import("@/lib/services/ads/insights");
+          researchFeedback = await syncInsightsForCampaign(session.id, campaign.id);
+        } catch {
+          researchFeedback = null;
+        }
+      }
+
+      return jsonOk({ campaign: updated, metrics: result, researchFeedback });
     }
 
     // pause | activate | stop — require Meta connection and provider ack (FR-033)
