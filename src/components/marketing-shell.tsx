@@ -6,11 +6,11 @@ import { useState } from "react";
 import { ArrowRight, Menu, X } from "lucide-react";
 
 const links = [
-  { href: "/#platform", label: "Platform" },
   { href: "/#how-it-works", label: "How it works" },
+  { href: "/#platform", label: "Platform" },
   { href: "/#industries", label: "Industries" },
   { href: "/#pricing", label: "Pricing" },
-  { href: "/#resources", label: "Resources" },
+  { href: "/#resources", label: "Free assessment" },
 ];
 
 export function BrandMark({
@@ -54,7 +54,7 @@ export function MarketingNav() {
         <Link href="/" aria-label="Campaignly.AI home" className="relative z-10 min-w-0" onClick={close}>
           <BrandMark size={28} />
         </Link>
-        <nav className="absolute left-1/2 hidden -translate-x-1/2 items-center gap-7 lg:flex">
+        <nav className="absolute left-1/2 hidden -translate-x-1/2 items-center gap-4 whitespace-nowrap lg:flex xl:gap-7">
           {links.map((l) => (
             <Link
               key={l.href}

@@ -30,6 +30,90 @@ body {
   }
 }
 
+/* Landing hero — staggered left-to-right fade-slide (once on load; reversible) */
+@keyframes hero-slide-ltr {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes hero-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes hero-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.hero-line {
+  animation: hero-slide-ltr 550ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-line-1 {
+  animation-delay: 100ms;
+}
+
+.hero-line-2 {
+  animation-delay: 250ms;
+}
+
+.hero-line-3 {
+  animation-delay: 400ms;
+}
+
+.hero-fade-badge {
+  animation: hero-fade-in 350ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: 0ms;
+}
+
+.hero-fade-copy {
+  animation: hero-fade-up 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: 550ms;
+}
+
+.hero-fade-cta {
+  animation: hero-fade-up 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: 650ms;
+}
+
+.hero-fade-preview {
+  animation: hero-fade-up 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: 350ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-line,
+  .hero-fade,
+  .hero-fade-badge,
+  .hero-fade-copy,
+  .hero-fade-cta,
+  .hero-fade-preview {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}
+
 @layer components {
   .btn {
     @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none;
