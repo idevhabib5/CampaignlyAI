@@ -98,7 +98,10 @@ export default function ResetPasswordPage() {
       <MarketingNav />
       <div className="mx-auto max-w-md px-4 py-16">
         <h1 className="font-display text-3xl font-semibold text-teal-950">Choose a new password</h1>
-        <p className="mt-2 text-sm text-slate-600">Local demo reset — updates SQLite only.</p>
+        <p className="mt-2 text-sm text-slate-600">
+          Choose a new password for your Campaignly.AI account. This link works once and expires in
+          one hour.
+        </p>
         <Suspense fallback={<div className="mt-8 text-sm text-slate-500">Loading…</div>}>
           <ResetForm />
         </Suspense>

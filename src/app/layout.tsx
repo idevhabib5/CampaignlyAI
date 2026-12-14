@@ -13,9 +13,9 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "Campaignly.AI — AI Meta Advertising Automation",
+  title: "Campaignly.AI | AI Ads, Lead Management & WhatsApp Automation",
   description:
-    "Generate policy-compliant Meta ads, deploy campaigns, and nurture leads with WhatsApp AI.",
+    "Create Facebook and Instagram ad copy, manage customer leads and automate WhatsApp follow-ups with Campaignly.AI. Built for local businesses.",
   icons: {
     icon: [
       { url: "/brand/logo-mark.svg", type: "image/svg+xml" },

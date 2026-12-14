@@ -8,15 +8,15 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [resetLink, setResetLink] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [devResetLink, setDevResetLink] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError("");
-    setResetLink(null);
     setMessage("");
+    setDevResetLink(null);
     try {
       const res = await fetch("/api/auth", {
         method: "POST",
@@ -25,9 +25,11 @@ export default function ForgotPasswordPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Request failed");
-      setMessage(data.message || "Check your email for a password reset link.");
-      // Dev-only fallback when Resend is not configured
-      if (data.resetLink) setResetLink(data.resetLink);
+      setMessage(data.message || "If an account exists for that email, we sent a reset link.");
+      // Only present when API explicitly allows local-dev fallback
+      if (typeof data.resetLink === "string" && data.resetLink) {
+        setDevResetLink(data.resetLink);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
     } finally {
@@ -56,6 +58,7 @@ export default function ForgotPasswordPage() {
               id="email"
               className="input"
               type="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
@@ -64,12 +67,12 @@ export default function ForgotPasswordPage() {
           <button className="btn-primary w-full" disabled={loading}>
             {loading ? "Sending..." : "Send reset link"}
           </button>
-          {resetLink && (
+          {devResetLink && (
             <div className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-              <div className="font-semibold">Local development fallback</div>
-              <p className="mt-1">Resend is not configured — use this link:</p>
-              <a href={resetLink} className="mt-2 block break-all font-medium text-teal-800 underline">
-                {resetLink}
+              <div className="font-semibold">Local development only</div>
+              <p className="mt-1">Email delivery fallback link:</p>
+              <a href={devResetLink} className="mt-2 block break-all font-medium text-teal-800 underline">
+                {devResetLink}
               </a>
             </div>
           )}

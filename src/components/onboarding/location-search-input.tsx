@@ -9,11 +9,15 @@ export function LocationSearchInput({
   onChange,
   required,
   id = "location",
+  error,
+  hint,
 }: {
   value: string;
   onChange: (next: string) => void;
   required?: boolean;
   id?: string;
+  error?: string;
+  hint?: string;
 }) {
   const [query, setQuery] = useState(value);
   const [results, setResults] = useState<Result[]>([]);
@@ -62,12 +66,12 @@ export function LocationSearchInput({
   return (
     <div ref={wrapRef} className="relative">
       <label className="label" htmlFor={id}>
-        Location
+        Location{required ? "" : " (optional for now)"}
       </label>
       <input
         id={id}
-        className="input"
-        required={required}
+        className={`input ${error ? "border-red-400 focus:border-red-500 focus:ring-red-100" : ""}`}
+        aria-invalid={Boolean(error)}
         autoComplete="off"
         placeholder="Search city or area…"
         value={query}
@@ -81,10 +85,14 @@ export function LocationSearchInput({
           if (results.length) setOpen(true);
         }}
       />
-      <p className="mt-1 text-[11px] text-slate-500">
-        Search powered by OpenStreetMap — you can also type freely.
-        {loading ? " Searching…" : ""}
-      </p>
+      {error ? (
+        <p className="mt-1 text-xs text-red-600">{error}</p>
+      ) : (
+        <p className="mt-1 text-[11px] text-slate-500">
+          {hint || "Search powered by OpenStreetMap — you can also type freely."}
+          {loading ? " Searching…" : ""}
+        </p>
+      )}
       {open && results.length > 0 && (
         <ul className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-[var(--line)] bg-white shadow-lg">
           {results.map((r) => (

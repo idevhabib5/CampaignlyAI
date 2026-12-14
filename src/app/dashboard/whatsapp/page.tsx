@@ -12,6 +12,8 @@ import {
   RefreshCw,
   MessageSquarePlus,
   MessageCirclePlus,
+  Trash2,
+  Eraser,
 } from "lucide-react";
 import { EmptyState, ProfileMenu, StatusBadge, useDashboardChrome } from "@/components/ui";
 import { parseJson } from "@/lib/utils";
@@ -157,8 +159,11 @@ export default function WhatsAppPage() {
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [inboxQuery, setInboxQuery] = useState("");
   const [startingChat, setStartingChat] = useState(false);
+  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
+  const [messageMenuId, setMessageMenuId] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const opsRef = useRef<HTMLDivElement | null>(null);
+  const threadMenuRef = useRef<HTMLDivElement | null>(null);
 
   async function load() {
     const [res, leadsRes] = await Promise.all([fetch("/api/whatsapp"), fetch("/api/leads")]);
@@ -179,11 +184,16 @@ export default function WhatsAppPage() {
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
-      if (!opsRef.current?.contains(e.target as Node)) setOpsOpen(false);
+      const target = e.target as Node;
+      if (!opsRef.current?.contains(target)) setOpsOpen(false);
+      if (!threadMenuRef.current?.contains(target)) setThreadMenuOpen(false);
+      if (!(target as Element).closest?.("[data-message-menu]")) setMessageMenuId(null);
     }
-    if (opsOpen) document.addEventListener("mousedown", onDocClick);
+    if (opsOpen || threadMenuOpen || messageMenuId) {
+      document.addEventListener("mousedown", onDocClick);
+    }
     return () => document.removeEventListener("mousedown", onDocClick);
-  }, [opsOpen]);
+  }, [opsOpen, threadMenuOpen, messageMenuId]);
 
   const active = conversations.find((c) => c.id === activeId) || null;
 
@@ -217,6 +227,8 @@ export default function WhatsAppPage() {
     setBusy(true);
     setNotice("");
     setOpsOpen(false);
+    setThreadMenuOpen(false);
+    setMessageMenuId(null);
     const res = await fetch("/api/whatsapp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -232,6 +244,18 @@ export default function WhatsAppPage() {
       return;
     }
     if (data.connection) setConnection(data.connection);
+    if (data.conversations) {
+      setConversations(data.conversations);
+      if (payload.action === "delete_conversation") {
+        const nextId = data.conversations[0]?.id ?? null;
+        setActiveId(nextId);
+        setLastScored(null);
+        setInsightsOpen(false);
+      }
+    }
+    if (data.message && ["delete_message", "clear_chat", "delete_conversation"].includes(payload.action)) {
+      setNotice(data.message);
+    }
     if (data.scored) {
       setLastScored({
         intentLabel: data.scored.intentLabel,
@@ -257,7 +281,25 @@ export default function WhatsAppPage() {
       setNotice(`Gates: ${data.eligibility.reason}`);
     }
     setBusy(false);
-    await load();
+    if (!data.conversations) await load();
+  }
+
+  async function deleteMessage(messageId: string) {
+    if (!active || busy) return;
+    if (!window.confirm("Delete this message for you? This cannot be undone.")) return;
+    await action({ action: "delete_message", messageId });
+  }
+
+  async function clearChat() {
+    if (!active || busy) return;
+    if (!window.confirm("Clear all messages in this chat? This cannot be undone.")) return;
+    await action({ action: "clear_chat" });
+  }
+
+  async function deleteChat() {
+    if (!active || busy) return;
+    if (!window.confirm("Delete this chat? Messages will be removed. This cannot be undone.")) return;
+    await action({ action: "delete_conversation" });
   }
 
   async function runFollowups() {
@@ -506,6 +548,8 @@ export default function WhatsAppPage() {
                         setActiveId(c.id);
                         setLastScored(null);
                         setInsightsOpen(false);
+                        setThreadMenuOpen(false);
+                        setMessageMenuId(null);
                       }}
                       className={`flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left transition ${
                         selected ? "bg-teal-50 ring-1 ring-teal-100" : "hover:bg-[#f0f5f4]"
@@ -528,6 +572,11 @@ export default function WhatsAppPage() {
                           <span className="text-[10px] font-semibold text-[var(--brand)]">
                             {c.leadScore}
                           </span>
+                          {c.status === "CLOSED" && (
+                            <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">
+                              Closed
+                            </span>
+                          )}
                           {c.readyForConversion && (
                             <span className="text-[10px] font-semibold text-[var(--accent)]">
                               Ready
@@ -562,6 +611,11 @@ export default function WhatsAppPage() {
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {active.status === "CLOSED" && (
+                        <span className="rounded-full bg-teal-100 px-2.5 py-1 text-[11px] font-semibold text-teal-800">
+                          Closed
+                        </span>
+                      )}
                       {active.status === "AI_ACTIVE" ? (
                         <button
                           className="rounded-full bg-[var(--brand)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-dark)]"
@@ -586,6 +640,39 @@ export default function WhatsAppPage() {
                         <PanelRight className="h-3.5 w-3.5" />
                         Insights
                       </button>
+                      <div className="relative" ref={threadMenuRef}>
+                        <button
+                          type="button"
+                          className="rounded-full p-1.5 text-teal-800 hover:bg-teal-100"
+                          aria-label="Chat options"
+                          disabled={busy}
+                          onClick={() => setThreadMenuOpen((o) => !o)}
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </button>
+                        {threadMenuOpen && (
+                          <div className="absolute right-0 z-30 mt-1 w-48 overflow-hidden rounded-xl border border-[var(--line)] bg-white py-1 shadow-lg">
+                            <button
+                              type="button"
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-teal-950 hover:bg-teal-50"
+                              disabled={busy || active.messages.length === 0}
+                              onClick={() => void clearChat()}
+                            >
+                              <Eraser className="h-4 w-4 text-[var(--brand)]" />
+                              Clear chat
+                            </button>
+                            <button
+                              type="button"
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--accent)] hover:bg-orange-50"
+                              disabled={busy}
+                              onClick={() => void deleteChat()}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              Delete chat
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -593,18 +680,51 @@ export default function WhatsAppPage() {
                     <div className="flex min-h-full flex-col justify-end gap-1.5">
                       {active.messages.map((m) => {
                         const outbound = m.direction === "outbound";
+                        const menuOpen = messageMenuId === m.id;
                         return (
                           <div
                             key={m.id}
-                            className={`flex ${outbound ? "justify-end" : "justify-start"}`}
+                            className={`group flex ${outbound ? "justify-end" : "justify-start"}`}
                           >
                             <div
-                              className={`max-w-[min(85%,28rem)] px-3 py-2 text-sm shadow-sm ${
+                              data-message-menu
+                              className={`relative max-w-[min(85%,28rem)] px-3 py-2 text-sm shadow-sm ${
                                 outbound
                                   ? "rounded-xl rounded-br-md bg-[#cfe8e4] text-teal-950"
                                   : "rounded-xl rounded-bl-md bg-white text-teal-950"
                               }`}
                             >
+                              <button
+                                type="button"
+                                className={`absolute top-1 rounded p-0.5 text-teal-700/50 opacity-0 hover:bg-black/5 hover:text-teal-900 group-hover:opacity-100 ${
+                                  outbound ? "left-1" : "right-1"
+                                } ${menuOpen ? "opacity-100" : ""}`}
+                                aria-label="Message options"
+                                disabled={busy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setMessageMenuId((id) => (id === m.id ? null : m.id));
+                                }}
+                              >
+                                <MoreVertical className="h-3.5 w-3.5" />
+                              </button>
+                              {menuOpen && (
+                                <div
+                                  className={`absolute z-20 mt-1 w-40 overflow-hidden rounded-lg border border-[var(--line)] bg-white py-1 shadow-lg ${
+                                    outbound ? "left-0 top-6" : "right-0 top-6"
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--accent)] hover:bg-orange-50"
+                                    disabled={busy}
+                                    onClick={() => void deleteMessage(m.id)}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Delete for me
+                                  </button>
+                                </div>
+                              )}
                               <div className="whitespace-pre-wrap break-words">{m.content}</div>
                               <div className="mt-1 flex justify-end gap-1.5 text-[10px] text-teal-700/55">
                                 <span>{formatTime(m.createdAt)}</span>

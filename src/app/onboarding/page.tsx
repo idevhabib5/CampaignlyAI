@@ -9,10 +9,17 @@ import {
   BRAND_TONES,
   COMMUNICATION_STYLES,
   INDUSTRIES,
+  cn,
   parseJson,
 } from "@/lib/utils";
 import { LocationSearchInput } from "@/components/onboarding/location-search-input";
 import { LogoUploadField } from "@/components/onboarding/logo-upload-field";
+import {
+  firstErrorStep,
+  validateOnboardingFields,
+  type OnboardingField,
+  type OnboardingFieldErrors,
+} from "@/lib/services/onboarding/validation";
 
 type Business = {
   businessName: string;
@@ -53,6 +60,7 @@ export default function OnboardingPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<OnboardingFieldErrors>({});
   const [aiMode, setAiMode] = useState<"loading" | "live" | "mock_or_unconfigured">("loading");
   const [providers, setProviders] = useState<{ gemini?: boolean; groq?: boolean }>({});
   const [colorsTouched, setColorsTouched] = useState(false);
@@ -123,21 +131,52 @@ export default function OnboardingPage() {
     });
   }
 
-  function validateClient(forStep: number, complete = false): string | null {
-    if (forStep >= 1 || complete) {
-      if (form.businessName.trim().length < 2) return "Enter a business name (min 2 characters).";
-      if (!form.industry) return "Select an industry.";
-      if (form.industry === "Other" && !form.industryOther.trim()) {
-        return "Describe your industry when selecting Other.";
-      }
-      if (!form.category.trim()) return "Enter a service category.";
+  function clearField(key: OnboardingField) {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  function applyFieldErrors(errors: OnboardingFieldErrors, jump = true) {
+    setFieldErrors(errors);
+    const keys = Object.keys(errors) as OnboardingField[];
+    if (!keys.length) {
+      setError("");
+      return;
     }
-    if (forStep >= 3 || complete) {
-      if (!form.targetAudience.trim()) return "Describe your target audience.";
-      if (!form.location.trim()) return "Enter or search a location.";
-      if (!form.services.trim()) return "Describe your services or offer.";
+    setError("Fix the highlighted fields below — each box shows what to enter.");
+    if (jump) {
+      const target = firstErrorStep(errors);
+      if (target !== step) setStep(target);
     }
-    return null;
+  }
+
+  function validateClient(forStep: number, complete = false): OnboardingFieldErrors {
+    return validateOnboardingFields({
+      step: complete ? TOTAL_STEPS : forStep,
+      complete,
+      businessName: form.businessName,
+      industry: form.industry,
+      industryOther: form.industryOther,
+      category: form.category,
+      targetAudience: form.targetAudience,
+      location: form.location,
+      services: form.services,
+    });
+  }
+
+  function inputClass(key: OnboardingField) {
+    return cn("input", fieldErrors[key] && "border-red-400 focus:border-red-500 focus:ring-red-100");
+  }
+
+  function FieldHint({ field, hint }: { field: OnboardingField; hint: string }) {
+    if (fieldErrors[field]) {
+      return <p className="mt-1 text-xs text-red-600">{fieldErrors[field]}</p>;
+    }
+    return <p className="mt-1 text-[11px] text-slate-500">{hint}</p>;
   }
 
   async function save(opts: {
@@ -145,17 +184,18 @@ export default function OnboardingPage() {
     complete?: boolean;
     refreshRecommendations?: boolean;
   }) {
-    // Validate current step before advancing or completing; allow back without extra checks
+    // Validate before advancing/completing; allow back without extra checks
     if (opts.nextStep > step || opts.complete || opts.refreshRecommendations) {
-      const err = validateClient(opts.complete ? TOTAL_STEPS : step, opts.complete);
-      if (err) {
-        setError(err);
+      const errors = validateClient(opts.complete ? TOTAL_STEPS : step, opts.complete);
+      if (Object.keys(errors).length) {
+        applyFieldErrors(errors, Boolean(opts.complete));
         return;
       }
     }
 
     setSaving(true);
     setError("");
+    setFieldErrors({});
     try {
       const res = await fetch("/api/onboarding", {
         method: "PUT",
@@ -180,7 +220,13 @@ export default function OnboardingPage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Save failed");
+      if (!res.ok) {
+        if (data.fieldErrors && typeof data.fieldErrors === "object") {
+          applyFieldErrors(data.fieldErrors as OnboardingFieldErrors, Boolean(opts.complete));
+          return;
+        }
+        throw new Error(data.error || "Save failed");
+      }
       setRecs(parseJson(data.business?.aiRecommendations, null));
       setRecsDismissed(false);
       setRecsEditing(false);
@@ -281,26 +327,50 @@ export default function OnboardingPage() {
         </p>
 
         <form onSubmit={onNext} className="card mt-8 space-y-4 p-6">
-          {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+          {error && (
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+              {Object.keys(fieldErrors).length > 0 && (
+                <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs">
+                  {(Object.entries(fieldErrors) as [OnboardingField, string][]).map(([k, msg]) => (
+                    <li key={k}>{msg}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {step === 1 && (
             <>
               <h2 className="font-semibold text-teal-950">Business basics</h2>
+              <p className="text-xs text-slate-500">
+                Only a business name is required to continue — other fields help personalize ads later.
+              </p>
               <div>
                 <label className="label">Business name</label>
                 <input
-                  className="input"
-                  required
+                  className={inputClass("businessName")}
+                  aria-invalid={Boolean(fieldErrors.businessName)}
+                  placeholder="e.g. Pulse Fit Studio"
                   value={form.businessName}
-                  onChange={(e) => setForm({ ...form, businessName: e.target.value })}
+                  onChange={(e) => {
+                    clearField("businessName");
+                    setForm({ ...form, businessName: e.target.value });
+                  }}
                 />
+                <FieldHint field="businessName" hint="Shown on ads and your dashboard." />
               </div>
               <div>
                 <label className="label">Industry</label>
                 <select
-                  className="input"
+                  className={inputClass("industry")}
+                  aria-invalid={Boolean(fieldErrors.industry)}
                   value={form.industry}
-                  onChange={(e) => setForm({ ...form, industry: e.target.value })}
+                  onChange={(e) => {
+                    clearField("industry");
+                    clearField("industryOther");
+                    setForm({ ...form, industry: e.target.value });
+                  }}
                 >
                   {INDUSTRIES.map((i) => (
                     <option key={i} value={i}>
@@ -308,27 +378,39 @@ export default function OnboardingPage() {
                     </option>
                   ))}
                 </select>
+                <FieldHint field="industry" hint="Pick the closest match — use Other if needed." />
               </div>
               {form.industry === "Other" && (
                 <div>
                   <label className="label">Describe your industry</label>
                   <input
-                    className="input"
-                    required
+                    className={inputClass("industryOther")}
+                    aria-invalid={Boolean(fieldErrors.industryOther)}
                     placeholder="e.g. Pet grooming"
                     value={form.industryOther}
-                    onChange={(e) => setForm({ ...form, industryOther: e.target.value })}
+                    onChange={(e) => {
+                      clearField("industryOther");
+                      setForm({ ...form, industryOther: e.target.value });
+                    }}
                   />
+                  <FieldHint field="industryOther" hint="Required only when Industry is Other." />
                 </div>
               )}
               <div>
-                <label className="label">Service category</label>
+                <label className="label">Service category (optional for now)</label>
                 <input
-                  className="input"
-                  required
+                  className={inputClass("category")}
+                  aria-invalid={Boolean(fieldErrors.category)}
                   placeholder="e.g. Gym & Personal Training"
                   value={form.category}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  onChange={(e) => {
+                    clearField("category");
+                    setForm({ ...form, category: e.target.value });
+                  }}
+                />
+                <FieldHint
+                  field="category"
+                  hint="Optional while exploring — needed before you finish onboarding."
                 />
               </div>
             </>
@@ -448,30 +530,48 @@ export default function OnboardingPage() {
           {step === 3 && (
             <>
               <h2 className="font-semibold text-teal-950">Audience & services</h2>
+              <p className="text-xs text-slate-500">
+                You can continue to AI tips with these empty — fill them before finishing.
+              </p>
               <div>
-                <label className="label">Target audience</label>
+                <label className="label">Target audience (optional for now)</label>
                 <textarea
-                  className="input min-h-[80px]"
-                  required
+                  className={cn(inputClass("targetAudience"), "min-h-[80px]")}
+                  aria-invalid={Boolean(fieldErrors.targetAudience)}
                   placeholder="Who should see your ads?"
                   value={form.targetAudience}
-                  onChange={(e) => setForm({ ...form, targetAudience: e.target.value })}
+                  onChange={(e) => {
+                    clearField("targetAudience");
+                    setForm({ ...form, targetAudience: e.target.value });
+                  }}
+                />
+                <FieldHint
+                  field="targetAudience"
+                  hint="e.g. Busy professionals 25–40 who want evening classes."
                 />
               </div>
               <LocationSearchInput
                 value={form.location}
-                required
-                onChange={(location) => setForm({ ...form, location })}
+                error={fieldErrors.location}
+                hint="City or service area — search or type freely."
+                onChange={(location) => {
+                  clearField("location");
+                  setForm({ ...form, location });
+                }}
               />
               <div>
-                <label className="label">Services / offers</label>
+                <label className="label">Services / offers (optional for now)</label>
                 <textarea
-                  className="input min-h-[70px]"
-                  required
+                  className={cn(inputClass("services"), "min-h-[70px]")}
+                  aria-invalid={Boolean(fieldErrors.services)}
                   placeholder="What do you sell or offer?"
                   value={form.services}
-                  onChange={(e) => setForm({ ...form, services: e.target.value })}
+                  onChange={(e) => {
+                    clearField("services");
+                    setForm({ ...form, services: e.target.value });
+                  }}
                 />
+                <FieldHint field="services" hint="Short phrase is fine, e.g. Personal training packages." />
               </div>
               <div>
                 <label className="label">Website (optional)</label>
@@ -482,6 +582,7 @@ export default function OnboardingPage() {
                   value={form.website}
                   onChange={(e) => setForm({ ...form, website: e.target.value })}
                 />
+                <p className="mt-1 text-[11px] text-slate-500">Leave blank if you do not have one yet.</p>
               </div>
             </>
           )}

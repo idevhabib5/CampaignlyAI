@@ -3,13 +3,34 @@
  * Secrets via env only — never hardcode.
  */
 
+/** True when API key + FROM are set. Does not guarantee a verified production domain. */
 export function isResendConfigured() {
   return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.EMAIL_FROM?.trim());
 }
 
+/** Resend's sandbox sender can only deliver to the account owner's email. */
+export function isResendTestSender(from = process.env.EMAIL_FROM?.trim() || "") {
+  return /@resend\.dev\b/i.test(from) || /onboarding@resend\.dev/i.test(from);
+}
+
+/**
+ * Dev-only: expose reset link in API when ALLOW_DEV_RESET_LINK=true
+ * (or NODE_ENV=development with that flag). Never on production Vercel.
+ */
+export function allowDevResetLinkFallback() {
+  if (process.env.ALLOW_DEV_RESET_LINK === "true" && process.env.NODE_ENV === "development") {
+    return true;
+  }
+  return false;
+}
+
 export type SendEmailResult =
   | { ok: true }
-  | { ok: false; error: string; code?: "not_configured" | "test_recipient_only" | "api_error" };
+  | {
+      ok: false;
+      error: string;
+      code?: "not_configured" | "test_sender" | "test_recipient_only" | "api_error";
+    };
 
 export async function sendPasswordResetEmail(input: {
   to: string;
@@ -25,6 +46,15 @@ export async function sendPasswordResetEmail(input: {
     };
   }
 
+  if (isResendTestSender(from) && process.env.NODE_ENV === "production") {
+    return {
+      ok: false,
+      code: "test_sender",
+      error:
+        "EMAIL_FROM uses Resend test sender (resend.dev). Verify a domain and set EMAIL_FROM to that domain.",
+    };
+  }
+
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -36,12 +66,20 @@ export async function sendPasswordResetEmail(input: {
       to: [input.to],
       subject: "Reset your Campaignly.AI password",
       html: `
-        <p>We received a request to reset your Campaignly.AI password.</p>
-        <p><a href="${input.resetLink}">Reset password</a></p>
-        <p>This link expires in 1 hour. If you did not request this, you can ignore this email.</p>
-        <p style="color:#64748b;font-size:12px;">Or paste: ${input.resetLink}</p>
+        <div style="font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;color:#0c1a1a">
+          <p style="font-size:18px;font-weight:600">Reset your password</p>
+          <p>We received a request to reset your Campaignly.AI password.</p>
+          <p style="margin:24px 0">
+            <a href="${input.resetLink}"
+               style="display:inline-block;background:#0f766e;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600">
+              Reset password
+            </a>
+          </p>
+          <p style="font-size:14px;color:#5b6b6b">This link expires in 1 hour and can be used once. If you did not request this, you can ignore this email.</p>
+          <p style="font-size:12px;color:#94a3b8;word-break:break-all">${input.resetLink}</p>
+        </div>
       `,
-      text: `Reset your Campaignly.AI password: ${input.resetLink}\n\nThis link expires in 1 hour.`,
+      text: `Reset your Campaignly.AI password:\n${input.resetLink}\n\nThis link expires in 1 hour. If you did not request this, ignore this email.`,
     }),
   });
 

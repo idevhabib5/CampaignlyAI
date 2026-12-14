@@ -1,16 +1,29 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
 import { getOnboardingRecommendations, isLiveOnboardingAiConfigured } from "@/lib/services/ai";
-import { INDUSTRIES } from "@/lib/utils";
+import {
+  fieldErrorsToList,
+  validateOnboardingFields,
+  type OnboardingFieldErrors,
+} from "@/lib/services/onboarding/validation";
+
+function jsonFieldError(fieldErrors: OnboardingFieldErrors) {
+  const list = fieldErrorsToList(fieldErrors);
+  return NextResponse.json(
+    { error: list[0] || "Please fix the highlighted fields", fieldErrors },
+    { status: 400 }
+  );
+}
 
 const schema = z.object({
   step: z.number().int().min(1).max(5).optional(),
-  businessName: z.string().min(2).optional(),
+  businessName: z.string().min(1).optional(),
   industry: z.string().optional(),
   industryOther: z.string().optional(),
   category: z.string().optional(),
@@ -27,62 +40,6 @@ const schema = z.object({
   /** When true, call AI and refresh stored recommendations */
   refreshRecommendations: z.boolean().optional(),
 });
-
-const INDUSTRY_SET = new Set<string>(INDUSTRIES as unknown as string[]);
-
-function validateStepFields(input: {
-  step?: number;
-  complete?: boolean;
-  businessName: string;
-  industry: string;
-  industryOther: string | null;
-  category: string | null;
-  targetAudience: string | null;
-  location: string | null;
-  services: string | null;
-}) {
-  const step = input.step ?? 1;
-  const errors: string[] = [];
-
-  if (step >= 1 || input.complete) {
-    if (!input.businessName.trim() || input.businessName.trim().length < 2) {
-      errors.push("Business name is required (min 2 characters)");
-    }
-    if (!input.industry.trim() || !INDUSTRY_SET.has(input.industry)) {
-      errors.push("Select a valid industry");
-    }
-    if (input.industry === "Other" && !input.industryOther?.trim()) {
-      errors.push("Describe your industry when selecting Other");
-    }
-    if (!input.category?.trim()) {
-      errors.push("Service category is required");
-    }
-  }
-
-  if (step >= 3 || input.complete) {
-    if (!input.targetAudience?.trim()) {
-      errors.push("Target audience is required");
-    }
-    if (!input.location?.trim()) {
-      errors.push("Location is required");
-    }
-    if (!input.services?.trim()) {
-      errors.push("Services / offer is required");
-    }
-  }
-
-  if (input.complete) {
-    // FR-087: name, industry, offer, audience, location (tone has defaults)
-    if (!input.businessName.trim() || !input.industry.trim() || !input.location?.trim() || !input.services?.trim()) {
-      errors.push("Business name, industry, location, and offer/services are required to finish");
-    }
-    if (!input.targetAudience?.trim()) {
-      errors.push("Audience is required to finish onboarding");
-    }
-  }
-
-  return [...new Set(errors)];
-}
 
 export async function GET() {
   try {
@@ -124,27 +81,18 @@ export async function PUT(req: Request) {
     const brandColors = data.brandColors ?? existing?.brandColors ?? null;
     const logoUrl = data.logoUrl ?? existing?.logoUrl ?? null;
 
-    const stepErrors = validateStepFields({
-      step: data.step,
-      complete: data.complete,
-      businessName,
-      industry,
-      industryOther,
-      category,
-      targetAudience,
-      location,
-      services,
-    });
-    // Only enforce when advancing/completing (client sends step or complete)
-    if ((data.complete || typeof data.step === "number") && stepErrors.length) {
-      // Soft-save for back navigation to earlier steps without wiping progress:
-      // if moving to step 1–2 without complete, only require step-1 fields when step>=1 and data includes those fields.
-      if (data.complete || (data.step && data.step >= 3) || data.refreshRecommendations) {
-        return jsonError(stepErrors[0], 400);
-      }
-      if (data.step && data.step >= 1) {
-        const early = validateStepFields({
-          step: 1,
+    // Soft gates while exploring; full FR-087 only on complete / finish
+    if (data.complete || data.refreshRecommendations || typeof data.step === "number") {
+      const goingBack =
+        typeof data.step === "number" &&
+        existing?.onboardingStep != null &&
+        data.step < existing.onboardingStep &&
+        !data.complete;
+
+      if (!goingBack) {
+        const fieldErrors = validateOnboardingFields({
+          step: data.complete ? 4 : data.step ?? 1,
+          complete: Boolean(data.complete),
           businessName,
           industry,
           industryOther,
@@ -153,8 +101,8 @@ export async function PUT(req: Request) {
           location,
           services,
         });
-        if (early.length && data.businessName !== undefined) {
-          return jsonError(early[0], 400);
+        if (fieldErrorsToList(fieldErrors).length) {
+          return jsonFieldError(fieldErrors);
         }
       }
     }

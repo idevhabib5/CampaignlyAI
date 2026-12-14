@@ -33,19 +33,7 @@ export async function GET() {
     }
 
     const [conversations, connection, heldJobs] = await Promise.all([
-      prisma.whatsAppConversation.findMany({
-        where: { userId: session.id },
-        include: {
-          lead: true,
-          messages: { orderBy: { createdAt: "asc" } },
-          nurtureJobs: {
-            where: { status: { in: ["queued", "held"] } },
-            orderBy: { dueAt: "asc" },
-            take: 5,
-          },
-        },
-        orderBy: { lastMessageAt: "desc" },
-      }),
+      listConversationsForUser(session.id),
       getConnectionSnapshot(session.id),
       prisma.nurtureJob.findMany({
         where: { userId: session.id, status: "held" },
@@ -66,6 +54,7 @@ export async function GET() {
 
 const messageSchema = z.object({
   conversationId: z.string().optional(),
+  messageId: z.string().optional(),
   action: z.enum([
     "connect",
     "disconnect",
@@ -76,10 +65,29 @@ const messageSchema = z.object({
     "send_owner",
     "run_followups",
     "start_chat",
+    "delete_message",
+    "clear_chat",
+    "delete_conversation",
   ]),
   content: z.string().optional(),
   phone: z.string().optional(),
 });
+
+async function listConversationsForUser(userId: string) {
+  return prisma.whatsAppConversation.findMany({
+    where: { userId },
+    include: {
+      lead: true,
+      messages: { orderBy: { createdAt: "asc" } },
+      nurtureJobs: {
+        where: { status: { in: ["queued", "held"] } },
+        orderBy: { dueAt: "asc" },
+        take: 5,
+      },
+    },
+    orderBy: { lastMessageAt: "desc" },
+  });
+}
 
 export async function POST(req: Request) {
   try {
@@ -101,19 +109,7 @@ export async function POST(req: Request) {
       if (!phone) return jsonError("Phone number required");
       try {
         const result = await startChatByPhone(session.id, phone);
-        const conversations = await prisma.whatsAppConversation.findMany({
-          where: { userId: session.id },
-          include: {
-            lead: true,
-            messages: { orderBy: { createdAt: "asc" } },
-            nurtureJobs: {
-              where: { status: { in: ["queued", "held"] } },
-              orderBy: { dueAt: "asc" },
-              take: 5,
-            },
-          },
-          orderBy: { lastMessageAt: "desc" },
-        });
+        const conversations = await listConversationsForUser(session.id);
         return jsonOk({
           conversation: result.conversation,
           created: result.created,
@@ -129,19 +125,7 @@ export async function POST(req: Request) {
 
     if (data.action === "run_followups") {
       const { processed, results } = await processDueJobs(session.id);
-      const conversations = await prisma.whatsAppConversation.findMany({
-        where: { userId: session.id },
-        include: {
-          lead: true,
-          messages: { orderBy: { createdAt: "asc" } },
-          nurtureJobs: {
-            where: { status: { in: ["queued", "held"] } },
-            orderBy: { dueAt: "asc" },
-            take: 5,
-          },
-        },
-        orderBy: { lastMessageAt: "desc" },
-      });
+      const conversations = await listConversationsForUser(session.id);
       const connection = await getConnectionSnapshot(session.id);
       return jsonOk({
         processed,
@@ -182,6 +166,61 @@ export async function POST(req: Request) {
       } catch (err) {
         return jsonError(err instanceof Error ? err.message : "Send failed", 400);
       }
+    }
+
+    if (data.action === "delete_message") {
+      if (!data.messageId) return jsonError("messageId required");
+      const owned = await prisma.whatsAppConversation.findFirst({
+        where: { id: data.conversationId, userId: session.id },
+        select: { id: true },
+      });
+      if (!owned) return jsonError("Conversation not found", 404);
+      const deleted = await prisma.whatsAppMessage.deleteMany({
+        where: { id: data.messageId, conversationId: data.conversationId },
+      });
+      if (deleted.count === 0) return jsonError("Message not found", 404);
+      const conversations = await listConversationsForUser(session.id);
+      const conversation = conversations.find((c) => c.id === data.conversationId) || null;
+      return jsonOk({
+        conversations,
+        conversation,
+        message: "Message deleted.",
+      });
+    }
+
+    if (data.action === "clear_chat") {
+      const owned = await prisma.whatsAppConversation.findFirst({
+        where: { id: data.conversationId, userId: session.id },
+        select: { id: true },
+      });
+      if (!owned) return jsonError("Conversation not found", 404);
+      await prisma.whatsAppMessage.deleteMany({
+        where: { conversationId: data.conversationId },
+      });
+      const conversations = await listConversationsForUser(session.id);
+      const conversation = conversations.find((c) => c.id === data.conversationId) || null;
+      return jsonOk({
+        conversations,
+        conversation,
+        message: "Chat cleared.",
+      });
+    }
+
+    if (data.action === "delete_conversation") {
+      const owned = await prisma.whatsAppConversation.findFirst({
+        where: { id: data.conversationId, userId: session.id },
+        select: { id: true },
+      });
+      if (!owned) return jsonError("Conversation not found", 404);
+      await prisma.whatsAppConversation.delete({
+        where: { id: data.conversationId },
+      });
+      const conversations = await listConversationsForUser(session.id);
+      return jsonOk({
+        conversations,
+        conversation: null,
+        message: "Chat deleted.",
+      });
     }
 
     // simulate_reply / simulate_inbound — demo inbound + score + AI

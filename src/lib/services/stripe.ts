@@ -52,9 +52,9 @@ export function appBaseUrl() {
   return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
 }
 
-/** Campaignly.AI palette — matches globals.css / dashboard. */
+/** Stripe Checkout look: cool-gray surface + Campaignly teal CTA / original logo. */
 export const STRIPE_BRANDING = {
-  background_color: "#f4f7f6",
+  background_color: "#F6F9FC",
   button_color: "#0f766e",
   border_style: "rounded" as const,
   display_name: "Campaignly.AI",
@@ -133,10 +133,10 @@ export async function createCheckoutSession(userId: string, plan: string): Promi
     branding_settings: checkoutBranding(),
     custom_text: {
       submit: {
-        message: "Start your 14-day Campaignly.AI trial. You will not be charged today.",
+        message: "Start your 14-day free trial. No charge today — cancel anytime before it ends.",
       },
       after_submit: {
-        message: "You can manage or cancel anytime from Billing in your Campaignly.AI dashboard.",
+        message: "Manage billing, update your card, or cancel from Dashboard → Billing.",
       },
     },
     subscription_data: {

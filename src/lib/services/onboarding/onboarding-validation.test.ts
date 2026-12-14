@@ -1,54 +1,32 @@
 /**
- * Onboarding validation helpers mirrored for unit coverage.
- * Run with brand-colors tests via npm run test:onboarding
+ * Onboarding validation helpers.
+ * Run: npm run test:onboarding
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { INDUSTRIES } from "@/lib/utils";
-
-const INDUSTRY_SET = new Set<string>(INDUSTRIES as unknown as string[]);
-
-function validateStepFields(input: {
-  step?: number;
-  complete?: boolean;
-  businessName: string;
-  industry: string;
-  industryOther: string | null;
-  category: string | null;
-  targetAudience: string | null;
-  location: string | null;
-  services: string | null;
-}) {
-  const step = input.step ?? 1;
-  const errors: string[] = [];
-
-  if (step >= 1 || input.complete) {
-    if (!input.businessName.trim() || input.businessName.trim().length < 2) {
-      errors.push("Business name is required (min 2 characters)");
-    }
-    if (!input.industry.trim() || !INDUSTRY_SET.has(input.industry)) {
-      errors.push("Select a valid industry");
-    }
-    if (input.industry === "Other" && !input.industryOther?.trim()) {
-      errors.push("Describe your industry when selecting Other");
-    }
-    if (!input.category?.trim()) {
-      errors.push("Service category is required");
-    }
-  }
-
-  if (step >= 3 || input.complete) {
-    if (!input.targetAudience?.trim()) errors.push("Target audience is required");
-    if (!input.location?.trim()) errors.push("Location is required");
-    if (!input.services?.trim()) errors.push("Services / offer is required");
-  }
-
-  return [...new Set(errors)];
-}
+import {
+  fieldErrorsToList,
+  firstErrorStep,
+  validateOnboardingFields,
+} from "./validation";
 
 describe("onboarding validation (FR-001 / FR-003 / FR-087)", () => {
-  it("rejects Other without description", () => {
-    const errors = validateStepFields({
+  it("allows step 1 with only a business name", () => {
+    const errors = validateOnboardingFields({
+      step: 1,
+      businessName: "A",
+      industry: "Fitness",
+      industryOther: null,
+      category: "",
+      targetAudience: null,
+      location: null,
+      services: null,
+    });
+    assert.deepEqual(errors, {});
+  });
+
+  it("rejects Other without description on step 1", () => {
+    const errors = validateOnboardingFields({
       step: 1,
       businessName: "Acme",
       industry: "Other",
@@ -58,25 +36,41 @@ describe("onboarding validation (FR-001 / FR-003 / FR-087)", () => {
       location: null,
       services: null,
     });
-    assert.ok(errors.some((e) => /Other/i.test(e)));
+    assert.ok(errors.industryOther);
   });
 
-  it("requires audience/location/services to complete", () => {
-    const errors = validateStepFields({
+  it("lets user advance past audience step with empty fields (explore)", () => {
+    const errors = validateOnboardingFields({
+      step: 3,
+      businessName: "Acme Gym",
+      industry: "Fitness",
+      industryOther: null,
+      category: "",
+      targetAudience: "",
+      location: "",
+      services: "",
+    });
+    assert.deepEqual(errors, {});
+  });
+
+  it("requires audience/location/services/category to complete", () => {
+    const errors = validateOnboardingFields({
       complete: true,
       businessName: "Acme Gym",
       industry: "Fitness",
       industryOther: null,
-      category: "PT",
+      category: "",
       targetAudience: "",
       location: "Lahore",
       services: "Personal training",
     });
-    assert.ok(errors.some((e) => /audience/i.test(e)));
+    assert.ok(errors.targetAudience);
+    assert.ok(errors.category);
+    assert.equal(firstErrorStep(errors), 1);
   });
 
   it("passes a complete valid profile", () => {
-    const errors = validateStepFields({
+    const errors = validateOnboardingFields({
       complete: true,
       businessName: "Acme Gym",
       industry: "Fitness",
@@ -86,6 +80,6 @@ describe("onboarding validation (FR-001 / FR-003 / FR-087)", () => {
       location: "Lahore, Pakistan",
       services: "Personal training",
     });
-    assert.deepEqual(errors, []);
+    assert.deepEqual(fieldErrorsToList(errors), []);
   });
 });

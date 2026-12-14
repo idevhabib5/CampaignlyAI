@@ -15,6 +15,7 @@ import {
 } from "@/lib/auth";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
 import {
+  allowDevResetLinkFallback,
   isResendConfigured,
   sendPasswordResetEmail,
 } from "@/lib/services/email/resend";
@@ -135,65 +136,55 @@ export async function POST(req: Request) {
 
     if (action === "request_password_reset") {
       const data = resetRequestSchema.parse(body);
-      const email = data.email.toLowerCase();
-      const user = await prisma.user.findUnique({ where: { email } });
+      const email = data.email.toLowerCase().trim();
+      // Same response whether or not the account exists (no email enumeration).
+      const successMessage =
+        "If an account exists for that email, we sent a one-time reset link. It expires in 1 hour.";
 
+      const user = await prisma.user.findUnique({ where: { email } });
       if (!user) {
-        return jsonError("No account found", 404);
+        return jsonOk({ message: successMessage });
       }
 
-      const successMessage = "Check your email for a password reset link.";
+      const token = randomBytes(32).toString("hex");
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
-      const token = randomBytes(24).toString("hex");
+      await prisma.passwordResetToken.updateMany({
+        where: { email, used: false },
+        data: { used: true },
+      });
       await prisma.passwordResetToken.create({
-        data: {
-          email,
-          token,
-          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-        },
+        data: { email, token, expiresAt },
       });
 
       const base = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
       const resetLink = `${base}/reset-password?token=${token}`;
+      const showDevLink = allowDevResetLinkFallback();
 
-      if (isResendConfigured()) {
-        const sent = await sendPasswordResetEmail({ to: email, resetLink });
-        if (!sent.ok) {
-          console.error("[password-reset]", sent.error);
-          // Resend test sender (onboarding@resend.dev) can only email the Resend account owner
-          if (sent.code === "test_recipient_only") {
-            if (process.env.NODE_ENV === "development") {
-              return jsonOk({
-                message:
-                  "Resend test mode can only email your Resend account address. Use that email, or verify a domain. Development fallback link:",
-                resetLink,
-              });
-            }
-            return jsonError(
-              "Resend test mode can only email your Resend account address. Verify a domain at resend.com/domains to email other recipients.",
-              502
-            );
-          }
-          if (process.env.NODE_ENV === "development") {
-            return jsonOk({
-              message: "Email send failed — development fallback link:",
-              resetLink,
-            });
-          }
-          return jsonError("Could not send reset email. Try again shortly.", 502);
+      if (!isResendConfigured()) {
+        console.error("[password-reset] RESEND_API_KEY / EMAIL_FROM not configured");
+        if (showDevLink) {
+          return jsonOk({
+            message: `${successMessage} (dev: email not configured — link below.)`,
+            resetLink,
+          });
         }
-        return jsonOk({ message: successMessage, resetLink: null });
+        return jsonError("Password reset email is temporarily unavailable. Try again later.", 503);
       }
 
-      // Local/dev fallback when Resend is unset
-      if (process.env.NODE_ENV === "development") {
-        return jsonOk({
-          message: successMessage + " (development: Resend not configured — link shown below.)",
-          resetLink,
-        });
+      const sent = await sendPasswordResetEmail({ to: email, resetLink });
+      if (!sent.ok) {
+        console.error("[password-reset]", sent.code, sent.error);
+        if (showDevLink) {
+          return jsonOk({
+            message: `${successMessage} (dev: send failed — link below.)`,
+            resetLink,
+          });
+        }
+        return jsonError("Could not send reset email. Try again shortly.", 502);
       }
 
-      return jsonError("Email delivery is not configured.", 503);
+      return jsonOk({ message: successMessage });
     }
 
     if (action === "update_profile") {
@@ -263,6 +254,11 @@ export async function POST(req: Request) {
       });
       await prisma.passwordResetToken.update({
         where: { id: record.id },
+        data: { used: true },
+      });
+      // Invalidate any other outstanding tokens for this email
+      await prisma.passwordResetToken.updateMany({
+        where: { email: record.email, used: false },
         data: { used: true },
       });
 
