@@ -21,8 +21,8 @@ export async function fetchAuthed(
   init: AuthedFetchOptions = {},
 ): Promise<Response> {
   const {
-    retries = 3,
-    retryDelayMs = 400,
+    retries = 5,
+    retryDelayMs = 500,
     onUnauthorized = () => {
       window.location.replace("/login");
     },
@@ -36,6 +36,7 @@ export async function fetchAuthed(
       credentials: rest.credentials ?? "same-origin",
       cache: rest.cache ?? "no-store",
     });
+    // Retry 503 (workspace preparing) and transient 401; never treat 503 as logout.
     if (!RETRYABLE.has(last.status) || attempt === retries) {
       break;
     }

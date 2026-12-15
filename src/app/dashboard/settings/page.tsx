@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { PageHeader, StatusBadge } from "@/components/ui";
@@ -13,7 +12,7 @@ import { AiStatusCard } from "./ai-status-card";
 
 export default async function SettingsPage() {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  if (!user) return null; // The dashboard layout handles session recovery.
 
   const notifications = await prisma.notification.findMany({
     where: { userId: user.id },

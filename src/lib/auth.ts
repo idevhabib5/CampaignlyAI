@@ -1,5 +1,6 @@
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import { cache } from "react";
 import bcrypt from "bcryptjs";
 import { prisma } from "./db";
 
@@ -13,13 +14,30 @@ const COOKIE_NAME = SESSION_COOKIE_NAME;
 export const SESSION_IDLE_MS = 12 * 60 * 60 * 1000;
 export const SESSION_ABSOLUTE_SECONDS = 60 * 60 * 24 * 7;
 const SESSION_TOUCH_THROTTLE_MS = 5 * 60 * 1000;
-/** Recently issued JWTs may outpace ephemeral serverless DB replicas briefly. */
+/** Local-only: recently issued JWTs may outpace a single-process DB briefly. */
 export const SESSION_PROVISION_GRACE_MS = 2 * 60 * 1000;
 
-/** True when a valid JWT is too new to treat a missing DB user as a hard logout. */
+/** True when a valid JWT is too new to treat a missing DB user as a hard logout (local). */
 export function shouldDeferMissingUser(issuedAtSec: number, nowMs = Date.now()) {
   const ageMs = nowMs - issuedAtSec * 1000;
   return ageMs >= 0 && ageMs < SESSION_PROVISION_GRACE_MS;
+}
+
+/**
+ * On Vercel/serverless SQLite, keep a verified JWT for the full absolute lifetime when
+ * the user row is missing on this instance — never clear the cookie (that caused
+ * onboarding-complete → /login). Locally, only the short grace applies.
+ */
+export function shouldKeepSessionWithoutUser(
+  issuedAtSec: number,
+  nowMs = Date.now(),
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (env.VERCEL || env.COOKIE_SECURE === "true") {
+    const ageMs = nowMs - issuedAtSec * 1000;
+    return ageMs >= 0 && ageMs < SESSION_ABSOLUTE_SECONDS * 1000;
+  }
+  return shouldDeferMissingUser(issuedAtSec, nowMs);
 }
 
 /** Secure cookies on HTTPS deploys (Vercel may present http internally). */
@@ -165,9 +183,9 @@ export async function requireSession() {
   });
   if (!user) {
     const issuedAt = session.iat ?? session.lastActivity ?? 0;
-    // Fresh Google/email sign-in on Vercel can hit a different SQLite /tmp replica
-    // before the row is visible. Keep the cookie and ask the client to retry.
-    if (shouldDeferMissingUser(issuedAt)) {
+    // Ephemeral /tmp SQLite on Vercel: another instance may not have this row yet.
+    // Keep the cookie and return 503 so the client retries instead of hard-logout.
+    if (shouldKeepSessionWithoutUser(issuedAt)) {
       throw new AuthError("Your workspace is still preparing. Please try again.", 503);
     }
     try {
@@ -188,7 +206,8 @@ export async function requireAdmin() {
   return session;
 }
 
-export async function getCurrentUser() {
+// Share one lookup between the layout and page within this render only.
+export const getCurrentUser = cache(async function getCurrentUser() {
   const session = await getSession();
   if (!session) return null;
   return prisma.user.findUnique({
@@ -198,7 +217,7 @@ export async function getCurrentUser() {
       subscription: true,
     },
   });
-}
+});
 
 export class AuthError extends Error {
   status: number;

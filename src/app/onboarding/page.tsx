@@ -244,6 +244,9 @@ export default function Onboarding() {
         await queue.current.catch(() => {});
         const result = await request({ action, approved, draft: d });
         setWorkspace({ business: result.business, confirmed: true });
+        // Full navigation so the session cookie is sent and dashboard recovery can run
+        // instead of a soft client transition that may bounce to /login.
+        window.location.assign("/dashboard");
         return;
       }
       await save(d).catch(() => {});

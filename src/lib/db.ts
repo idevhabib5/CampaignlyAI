@@ -7,7 +7,9 @@ import path from "path";
  * Copy the seeded SQLite DB into /tmp on cold start so Prisma can open it.
  */
 function resolveDatabaseUrl(): string {
-  const configured = process.env.DATABASE_URL;
+  const configured = process.env.DATABASE_URL?.trim();
+  // All Vercel functions must see the same users, profiles and drafts.
+  if (configured && /^postgres(ql)?:\/\//i.test(configured)) return configured;
 
   if (process.env.VERCEL) {
     const tmpDb = "/tmp/campaignly.db";

@@ -1,12 +1,17 @@
 export const dynamic = "force-dynamic";
 
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, getSession } from "@/lib/auth";
+import { WorkspaceRecovery } from "./workspace-recovery";
 import { DashboardShell } from "@/components/ui";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  if (!user) {
+    if (!(await getSession())) redirect("/login");
+    // A signed session alone cannot authorise access to any workspace.
+    return <WorkspaceRecovery />;
+  }
   if (user.role !== "ADMIN" && user.business && !user.business.onboardingComplete) {
     redirect("/onboarding");
   }
