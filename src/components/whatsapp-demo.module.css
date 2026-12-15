@@ -1,0 +1,369 @@
+.frame {
+  grid-area: 1/1/3/2;
+  min-width: 0;
+  align-self: center;
+  background: linear-gradient(120deg, #ffffffed, #f3fffcba);
+  backdrop-filter: blur(14px);
+  border: 1px solid white;
+  box-shadow:
+    0 24px 54px -22px #0a5c563d,
+    0 0 0 1px #0f766e21;
+  border-radius: 26px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+  animation: enter 0.45s ease-out;
+}
+.frame svg {
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+.header,
+.score,
+.time,
+.footer,
+.compose,
+.choices,
+.alert,
+.success,
+.typing,
+.bubble b,
+.main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.header,
+.controls {
+  padding: 18px 22px;
+}
+.header {
+  gap: 10px;
+}
+.header strong,
+.success strong {
+  font-size: 16px;
+  letter-spacing: -0.025em;
+}
+.frame small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.avatar {
+  background: linear-gradient(140deg, var(--brand), var(--brand-dark));
+  color: white;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  height: 44px;
+  width: 44px;
+  font-weight: 700;
+  box-shadow: 0 3px 8px #0f766e27;
+}
+.demo {
+  margin-left: auto;
+  color: var(--brand-dark);
+  background: #dff6f0;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.header button,
+.compose button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--brand);
+}
+.header button:hover {
+  background: #0f766e12;
+}
+.log {
+  height: 262px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #0f766e44 transparent;
+  background:
+    radial-gradient(circle, #0f766e0d 1px, transparent 1.5px) 0 0/17px 17px,
+    linear-gradient(145deg, #edf7f5, #e3f4f0);
+  padding: 20px;
+  box-shadow:
+    inset 0 1px #0f766e0d,
+    inset 0 -1px #0f766e0d;
+}
+.bubble,
+.typing {
+  width: fit-content;
+  max-width: 85%;
+  background: white;
+  border-radius: 16px 16px 16px 4px;
+  padding: 10px 14px;
+  box-shadow: 0 2px 5px #0c1a1a09;
+  animation: enter 0.3s ease-out;
+  overflow-wrap: anywhere;
+}
+.log > * + * {
+  margin-top: 12px;
+}
+.bubble[data-author="AI assistant"],
+.bubble[data-author="Owner"],
+.typing {
+  margin-left: auto;
+  background: #c8f1e7;
+  border-radius: 16px 16px 4px 16px;
+}
+.bubble b,
+.typing,
+.time {
+  font-size: 12px;
+  color: var(--brand-dark);
+  font-weight: 650;
+}
+.bubble b {
+  margin-bottom: 4px;
+  gap: 5px;
+}
+.bubble small {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: 11px;
+  margin-top: 3px;
+}
+.bubble svg,
+.time svg {
+  width: 14px;
+  height: 14px;
+}
+.bubble small svg {
+  color: var(--brand);
+  animation: enter 0.35s 0.2s both;
+}
+.bubble[data-author="Owner"] {
+  background: var(--brand-dark);
+  color: white;
+}
+.bubble[data-author="Owner"] :is(small, b, svg) {
+  color: #d7fff7;
+}
+.time {
+  justify-content: center;
+}
+.typing i {
+  width: 5px;
+  height: 5px;
+  background: currentColor;
+  border-radius: 50%;
+  animation: dot 1s infinite;
+}
+.typing i + i {
+  animation-delay: 0.14s;
+}
+.typing i:last-child {
+  animation-delay: 0.28s;
+}
+.controls {
+  min-height: 208px;
+}
+.score span {
+  font-size: 12px;
+  color: var(--brand-dark);
+  margin-left: auto;
+}
+.score b {
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-dark);
+}
+.track {
+  height: 6px;
+  border-radius: 4px;
+  background: #dcebe8;
+  margin: 8px 0 15px;
+}
+.track div {
+  height: 100%;
+  background: linear-gradient(95deg, #39b5a1, var(--brand));
+  border-radius: inherit;
+  transition: width 0.65s ease;
+}
+.choices {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 7px 0 12px;
+}
+.choices button,
+.footer button:not(.main),
+.success button {
+  font-size: 12px;
+  border-radius: 24px;
+  padding: 8px 12px;
+  background: #fff;
+  border: 1px solid #0f766e47;
+  color: var(--brand-dark);
+  font-weight: 650;
+  transition: background 0.2s;
+}
+.choices button:hover,
+.footer button:not(.main):hover,
+.success button:hover {
+  background: #ddf6ef;
+}
+.main,
+.compose button {
+  background: var(--brand);
+  color: white;
+}
+.main {
+  padding: 11px 16px;
+  justify-content: center;
+  border-radius: 24px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.footer {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.main:hover,
+.compose button:hover {
+  background: var(--brand-dark);
+}
+.frame button:focus-visible,
+.log:focus-visible,
+.compose input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+.main:focus-visible,
+.compose button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -4px;
+}
+.alert,
+.success {
+  padding: 12px;
+  border-radius: 14px;
+  background: #fff3e9;
+  font-size: 13px;
+  animation: enter 0.35s ease-out;
+}
+.alert svg {
+  color: var(--accent);
+  animation: ring 0.55s ease-out;
+}
+.success {
+  background: #ddf6ef;
+  color: var(--brand-dark);
+}
+.success svg {
+  width: 25px;
+  height: 25px;
+  animation: enter 0.45s ease-out;
+}
+.success button {
+  margin-left: auto;
+}
+.compose {
+  margin-bottom: 12px;
+}
+.compose input {
+  min-width: 0;
+  flex: 1;
+  border-radius: 22px;
+  background: white;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  font-size: 16px;
+}
+.compose button {
+  width: 42px;
+  height: 42px;
+}
+.compose button:disabled {
+  opacity: 0.45;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.98);
+  }
+}
+@keyframes dot {
+  35% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes ring {
+  25%,
+  75% {
+    transform: rotate(20deg);
+  }
+  50% {
+    transform: rotate(-20deg);
+  }
+}
+@media (max-width: 1023px) {
+  .frame {
+    grid-area: auto;
+    width: 100%;
+  }
+}
+@media (max-width: 520px) {
+  .header,
+  .controls,
+  .log {
+    padding: 14px;
+  }
+  .header {
+    gap: 4px;
+  }
+  .header strong {
+    font-size: 14px;
+  }
+  .avatar {
+    width: 34px;
+    height: 34px;
+    font-size: 12px;
+    margin-right: 4px;
+  }
+  .demo {
+    font-size: 11px;
+    padding: 4px 7px;
+  }
+  .header small {
+    font-size: 11px;
+  }
+  .choices button,
+  .footer button:not(.main) {
+    padding: 8px 9px;
+  }
+  .score span {
+    font-size: 11px;
+  }
+  .controls {
+    min-height: 243px;
+  }
+  .main {
+    font-size: 12px;
+    padding: 11px 12px;
+  }
+  .bubble {
+    max-width: 94%;
+  }
+  .frame {
+    border-radius: 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frame,
+  .frame * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

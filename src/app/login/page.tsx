@@ -16,8 +16,11 @@ function LoginForm() {
 
   useEffect(() => {
     const fromGoogle = searchParams.get("error");
-    if (fromGoogle) setError(fromGoogle);
-  }, [searchParams]);
+    if (fromGoogle) {
+      setError(fromGoogle);
+      router.replace("/login");
+    }
+  }, [searchParams, router]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();

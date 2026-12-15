@@ -55,6 +55,7 @@ export async function POST(req: Request) {
     // RAG-style retrieval: high-compliance ads from SQLite (prefer matching template)
     const sameTemplate = await prisma.adCreative.findMany({
       where: {
+        userId: session.id,
         complianceScore: { gte: 85 },
         templateId,
       },
@@ -73,6 +74,7 @@ export async function POST(req: Request) {
     if (ragPool.length < 5) {
       const extras = await prisma.adCreative.findMany({
         where: {
+          userId: session.id,
           complianceScore: { gte: 85 },
           id: { notIn: sameTemplate.map((a) => a.id) },
         },

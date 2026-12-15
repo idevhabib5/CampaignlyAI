@@ -1,0 +1,574 @@
+.player {
+  color: var(--ink);
+  font-family: var(--font-sans), sans-serif;
+}
+.screen {
+  container-type: inline-size;
+  overflow: hidden;
+  border-radius: 26px;
+  box-shadow: 0 20px 46px -32px #073f3a80;
+}
+.stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  aspect-ratio: 16/9;
+  font-size: 1.6cqw;
+  font-family: var(--font-sans), sans-serif;
+  line-height: 1.24;
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse at 102% 4%, #ffc998aa, transparent 35%),
+    radial-gradient(ellipse at 72% 77%, #58c9b7, transparent 47%),
+    linear-gradient(135deg, #e0f6f1, var(--surface) 44%, #b9eae2);
+}
+.stage * {
+  box-sizing: border-box;
+}
+.stage svg,
+.tabs svg {
+  width: 1.2em;
+  height: 1.2em;
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+.stage:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(#0f766e1c 0.075em, transparent 0.08em);
+  background-size: 1.15em 1.15em;
+  mask-image: linear-gradient(45deg, black, transparent 52%, black);
+}
+.orbit,
+.orbit2 {
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  width: 61%;
+  aspect-ratio: 1;
+  top: 12%;
+  right: -6%;
+  border: 0.09em solid #fffc;
+  box-shadow:
+    inset 0.5em 0.8em 1.2em #fff8,
+    inset -0.5em -1em 2em #0f766e25,
+    0 1em 3em #0f766e18;
+  background: linear-gradient(165deg, #fff3, #efffff36 40%, #0f766e33);
+}
+.orbit2 {
+  width: 36%;
+  top: 41%;
+  right: 16%;
+  background: radial-gradient(
+    circle at 31% 27%,
+    #c5fff5,
+    #12ae9955 42%,
+    #0f766e55
+  );
+}
+.top,
+.logo,
+.bar,
+.line,
+.action,
+.notice,
+.eyebrow,
+.cta,
+.clock,
+.search,
+.palette,
+.end,
+.tabs,
+.tabs button {
+  display: flex;
+  align-items: center;
+}
+.top {
+  position: absolute;
+  top: 6%;
+  left: 5%;
+  right: 5%;
+  justify-content: space-between;
+}
+.logo {
+  font-weight: 800;
+  font-size: 1.2em;
+  letter-spacing: -0.05em;
+  gap: 0.38em;
+}
+.logo i {
+  width: 1.5em;
+  height: 1.5em;
+  background: center/contain no-repeat url("/brand/logo-mark.svg");
+}
+.top > span,
+.eyebrow {
+  font-size: 0.79em;
+  font-weight: 700;
+  color: var(--brand-dark);
+  border: 1px solid #fffe;
+  background: #ffffffa8;
+  padding: 0.5em 1em;
+  border-radius: 3em;
+}
+.layout {
+  position: absolute;
+  inset: 14% 5% 5%;
+  display: grid;
+  grid-template-columns: 46% 54%;
+  align-items: center;
+}
+.copy {
+  padding-right: 1em;
+}
+.eyebrow {
+  display: inline-flex;
+  gap: 0.65em;
+  color: var(--brand-dark);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.copy h3,
+.end strong {
+  font-size: 3.25em;
+  letter-spacing: -0.061em;
+  line-height: 1.03;
+  font-weight: 710;
+  margin: 0.38em 0 0.32em;
+}
+.stage em {
+  font-style: normal;
+  color: var(--brand);
+}
+.copy p {
+  font-size: 1.14em;
+  line-height: 1.45;
+  letter-spacing: -0.015em;
+  max-width: 19em;
+  color: #385654;
+  margin: 0;
+}
+.focus {
+  display: grid;
+  place-items: center;
+  position: relative;
+}
+.panel,
+.phone {
+  width: 90%;
+  padding: 1.6em;
+  position: relative;
+  border-radius: 1.8em;
+  border: 0.09em solid #fffe;
+  background: linear-gradient(130deg, #ffffffed, #ffffff9c 70%, #f3fffeae);
+  box-shadow:
+    inset 0 0 0 0.18em #ffffff60,
+    0 0.5em 1em #0a5c560c,
+    0 1.5em 3em -1em #063c3561,
+    0 0.28em 0 #ffffff5e;
+  backdrop-filter: blur(16px);
+}
+.phone {
+  width: 69%;
+  padding: 1.25em;
+  border-radius: 2.2em;
+  border: 0.32em solid #173c38;
+  background: #fff;
+  box-shadow:
+    0.22em 0.22em 0 #679b92,
+    0 1em 2em #0839314d;
+}
+.bar {
+  gap: 0.8em;
+  padding-bottom: 1em;
+}
+.bar b,
+.bar small,
+.stage strong,
+.stage small {
+  display: block;
+}
+.bar b {
+  font-size: 1.14em;
+  letter-spacing: -0.03em;
+}
+.stage small {
+  font-size: 0.84em;
+  font-weight: 550;
+  color: #42635f;
+  margin-top: 0.18em;
+}
+.avatar,
+.badge {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2.45em;
+  height: 2.45em;
+  border-radius: 50%;
+  background: #d3f4ec;
+  color: var(--brand-dark);
+  font-weight: 780;
+}
+.badge {
+  margin-left: auto;
+  border-radius: 0.83em;
+  color: white;
+  font-size: 1.2em;
+  border: 0.07em solid #ffffffa8;
+  background: linear-gradient(
+    145deg,
+    #64d5bd,
+    var(--brand) 53%,
+    var(--brand-dark)
+  );
+  box-shadow:
+    0.12em 0.2em 0 #064a44,
+    0.15em 0.48em 0.58em #0f766e47,
+    inset 0.07em 0.08em 0.18em #fffc;
+}
+.badge svg {
+  filter: drop-shadow(0.05em 0.09em 0.045em #054740);
+}
+.line {
+  min-height: 3.18em;
+  border-top: 1px solid #0f766e26;
+  justify-content: space-between;
+  gap: 0.45em;
+  letter-spacing: -0.015em;
+}
+.line span {
+  color: #41635f;
+}
+.line b {
+  text-align: right;
+  font-weight: 680;
+}
+.line svg {
+  color: var(--brand);
+}
+.search,
+.notice,
+.clock,
+.action,
+.cta {
+  gap: 0.55em;
+  border-radius: 0.88em;
+  padding: 0.78em 1em;
+  font-weight: 670;
+}
+.search {
+  background: #fff9;
+  color: #365854;
+  margin-bottom: 0.5em;
+}
+.scan {
+  position: relative;
+}
+.scan > div:last-child {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0.12em;
+  background: #14b8a6;
+  box-shadow: 0 0 0.7em 0.15em #2dd4bf;
+}
+.palette {
+  gap: 0.4em;
+}
+.palette i {
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0.12em 0.21em #fff8,
+    0 0.15em 0.18em #08231f40;
+}
+.action,
+.cta {
+  justify-content: center;
+  background: var(--brand);
+  color: white;
+  position: relative;
+  margin-top: 0.48em;
+}
+.action svg:last-child {
+  position: absolute;
+  bottom: -0.3em;
+  right: 12%;
+  fill: var(--ink);
+  width: 1.8em;
+  height: 1.8em;
+  filter: drop-shadow(0.1em 0.1em 0.1em #0004);
+}
+.poster {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 2/1;
+  overflow: hidden;
+  color: white;
+  border-radius: 0.94em;
+  background: linear-gradient(135deg, #0a514b, #118f7e);
+  container-type: inline-size;
+}
+.poster svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+.poster b {
+  position: absolute;
+  left: 6%;
+  top: 11%;
+  font-size: 9cqw;
+  line-height: 1;
+  letter-spacing: -0.055em;
+}
+.poster small {
+  position: absolute;
+  left: 6%;
+  top: 54%;
+  color: white;
+  font-size: 6cqw;
+  font-weight: 700;
+}
+.poster + strong {
+  font-size: 1.23em;
+  margin: 0.66em 0 0.38em;
+  letter-spacing: -0.035em;
+}
+.notice,
+.clock {
+  color: var(--brand-dark);
+  background: #cbf5e9;
+  justify-content: center;
+  margin: 0.45em 0;
+}
+.clock {
+  background: transparent;
+  padding: 0.3em;
+}
+.in,
+.out {
+  width: fit-content;
+  max-width: 91%;
+  padding: 0.72em 1em;
+  background: white;
+  border-radius: 1.1em 1.1em 1.1em 0.2em;
+  margin: 0.6em 0;
+  font-size: 1.08em;
+  line-height: 1.28;
+  box-shadow: 0 0.25em 0.7em #1439350c;
+}
+.out {
+  margin-left: auto;
+  background: var(--brand-dark);
+  color: white;
+  border-radius: 1.1em 1.1em 0.2em 1.1em;
+}
+.in small,
+.out small {
+  margin: 0 0 0.24em;
+  font-size: 0.76em;
+  font-weight: 700;
+  color: var(--brand);
+}
+.out small {
+  color: #adf7e8;
+}
+.meter {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 9em;
+  height: 9em;
+  margin: auto;
+}
+.meter svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke: #cceae6;
+  stroke-width: 10;
+  stroke-linecap: round;
+}
+.meter circle + circle {
+  stroke: var(--brand);
+}
+.meter strong {
+  font-size: 3.5em;
+  letter-spacing: -0.06em;
+}
+.signal,
+.quote {
+  display: block;
+  text-align: center;
+  margin-top: 0.5em;
+}
+.signal {
+  font-size: 1.25em;
+  color: var(--brand-dark);
+}
+.chart {
+  height: 8em;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.55em;
+  margin-top: 1em;
+}
+.chart div {
+  margin-right: auto;
+}
+.chart strong {
+  font-size: 3em;
+}
+.chart i {
+  width: 8%;
+  background: linear-gradient(#21bc9f, var(--brand));
+  border-radius: 0.36em;
+}
+.chart i:last-child {
+  background: var(--accent);
+}
+.end {
+  flex-direction: column;
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+  text-align: center;
+  background: #f2fffc9e;
+}
+.end strong {
+  font-size: 4.65em;
+}
+.end .logo {
+  font-size: 1.7em;
+}
+.cta {
+  font-size: 1.25em;
+  padding: 0.76em 1.6em;
+  border-radius: 3em;
+}
+.tabs {
+  margin: 1.25rem 0 0;
+  gap: 0.35rem;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.tabs button {
+  flex: 1 0 auto;
+  min-width: 65px;
+  min-height: 56px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 0.48rem 0.32rem;
+  border-radius: 14px;
+  font-size: clamp(12px, 1vw, 14px);
+  color: var(--muted);
+  font-weight: 630;
+  transition:
+    background 0.3s,
+    transform 0.3s;
+}
+.tabs button:hover {
+  background: var(--surface);
+}
+.tabs button[aria-current] {
+  background: var(--brand);
+  color: white;
+  transform: translateY(-3px);
+  box-shadow: 0 5px 12px #0f766e32;
+}
+.tabs button[aria-current] svg {
+  animation: lift 0.6s ease-out;
+}
+@keyframes lift {
+  0% {
+    transform: perspective(60px) rotateY(-65deg) scale(0.72);
+  }
+  55% {
+    transform: translateY(-2px) scale(1.22);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tabs button,
+  .tabs button[aria-current] svg {
+    animation: none;
+    transition: none;
+  }
+}
+@container (max-width:720px) {
+  .stage {
+    font-size: min(3.55cqw, 20px);
+    aspect-ratio: unset;
+    height: 46em;
+  }
+  .top {
+    top: 4%;
+  }
+  .logo {
+    font-size: 1.05em;
+  }
+  .layout {
+    inset: 12% 5% 2%;
+    grid-template-columns: 100%;
+    grid-template-rows: 14em 1fr;
+    align-items: center;
+  }
+  .copy {
+    text-align: center;
+    padding: 0;
+  }
+  .copy h3 {
+    font-size: 2.65em;
+    margin: 0.28em 0;
+  }
+  .copy p {
+    font-size: 1.05em;
+    margin: auto;
+    max-width: 22em;
+  }
+  .focus {
+    align-self: start;
+    padding-top: 0.6em;
+  }
+  .panel {
+    width: min(100%, 26em);
+    padding: 1.1em;
+    backdrop-filter: blur(7px);
+  }
+  .phone {
+    width: 19em;
+  }
+  .orbit {
+    width: 135%;
+    top: 41%;
+    right: -31%;
+  }
+  .orbit2 {
+    width: 85%;
+    top: 53%;
+  }
+}
+@media (max-width: 1050px) {
+  .tabs button {
+    flex: 0 0 calc((100% - 1.75rem) / 6);
+    min-width: 0;
+    padding: 0.38rem 0;
+  }
+}
+@media (max-width: 620px) {
+  .tabs button {
+    flex-basis: calc((100% - 1.05rem) / 4);
+    font-size: clamp(10px, 3vw, 13px);
+    letter-spacing: -0.03em;
+  }
+}

@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
@@ -10,56 +11,74 @@ import {
   hashPassword,
 } from "@/lib/auth";
 import {
+  OAUTH_REDIRECT_COOKIE,
   OAUTH_STATE_COOKIE,
   exchangeCodeForTokens,
   fetchGoogleProfile,
   getAppBaseUrl,
   isGoogleOAuthConfigured,
+  isHttpsRequest,
+  oauthStateMatches,
   randomPasswordSeed,
+  resolveRequestOrigin,
 } from "@/lib/services/google-oauth";
 
-function redirectWithError(message: string) {
-  const base = getAppBaseUrl();
+function redirectWithError(base: string, message: string) {
   return NextResponse.redirect(`${base}/login?error=${encodeURIComponent(message)}`);
+}
+
+function clearOAuthCookies(res: NextResponse, secure: boolean) {
+  const clear = {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure,
+    path: "/",
+    maxAge: 0,
+  };
+  res.cookies.set(OAUTH_STATE_COOKIE, "", clear);
+  res.cookies.set(OAUTH_REDIRECT_COOKIE, "", clear);
 }
 
 /** Google OAuth callback — exchange code, upsert user, set session cookie. */
 export async function GET(req: Request) {
+  const base = resolveRequestOrigin(req) || getAppBaseUrl();
+  const secure = isHttpsRequest(req);
+
   try {
     if (!isGoogleOAuthConfigured()) {
-      return redirectWithError("Google sign-in is not configured");
+      return redirectWithError(base, "Google sign-in is not configured");
     }
 
     const url = new URL(req.url);
     const error = url.searchParams.get("error");
     if (error) {
-      return redirectWithError(url.searchParams.get("error_description") || error);
+      return redirectWithError(base, url.searchParams.get("error_description") || error);
     }
 
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
     if (!code || !state) {
-      return redirectWithError("Missing Google authorization code");
+      return redirectWithError(base, "Missing Google authorization code");
     }
 
-    const cookieHeader = req.headers.get("cookie") || "";
-    const stateCookie = cookieHeader
-      .split(";")
-      .map((p) => p.trim())
-      .find((p) => p.startsWith(`${OAUTH_STATE_COOKIE}=`))
-      ?.split("=")
-      .slice(1)
-      .join("=");
+    const cookieStore = await cookies();
+    const stateCookie = cookieStore.get(OAUTH_STATE_COOKIE)?.value;
+    const redirectCookie = cookieStore.get(OAUTH_REDIRECT_COOKIE)?.value;
 
-    if (!stateCookie || stateCookie !== state) {
-      return redirectWithError("Invalid Google sign-in state. Please try again.");
+    if (!oauthStateMatches(stateCookie, state)) {
+      const res = redirectWithError(base, "Invalid Google sign-in state. Please try again.");
+      clearOAuthCookies(res, secure);
+      return res;
     }
 
-    const tokens = await exchangeCodeForTokens(code);
+    const redirectUri =
+      redirectCookie || `${base}/api/auth/google/callback`;
+
+    const tokens = await exchangeCodeForTokens(code, redirectUri);
     const profile = await fetchGoogleProfile(tokens.access_token!);
 
     if (profile.email_verified === false) {
-      return redirectWithError("Google email is not verified");
+      return redirectWithError(base, "Google email is not verified");
     }
 
     const email = profile.email.toLowerCase().trim();
@@ -117,22 +136,20 @@ export async function GET(req: Request) {
           ? "/dashboard"
           : "/onboarding";
 
-    const res = NextResponse.redirect(`${getAppBaseUrl()}${redirectTo}`);
+    const res = NextResponse.redirect(`${base}${redirectTo}`);
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure,
       path: "/",
       maxAge: SESSION_ABSOLUTE_SECONDS,
     });
-    res.cookies.set(OAUTH_STATE_COOKIE, "", {
-      httpOnly: true,
-      path: "/",
-      maxAge: 0,
-    });
+    clearOAuthCookies(res, secure);
     return res;
   } catch (err) {
     const message = err instanceof Error ? err.message : "Google sign-in failed";
-    return redirectWithError(message);
+    const res = redirectWithError(base, message);
+    clearOAuthCookies(res, secure);
+    return res;
   }
 }

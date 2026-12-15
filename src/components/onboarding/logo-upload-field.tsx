@@ -7,12 +7,14 @@ export function LogoUploadField({
   onLogoChange,
   onColorsFromLogo,
   colorsLocked,
+  draftOnly,
 }: {
   logoUrl: string;
   onLogoChange: (url: string) => void;
   onColorsFromLogo: (colors: { primary: string; secondary: string }) => void;
   /** When true, still offer a button to apply extracted colors. */
   colorsLocked?: boolean;
+  draftOnly?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -30,6 +32,7 @@ export function LogoUploadField({
     try {
       const body = new FormData();
       body.append("file", file);
+      if (draftOnly) body.append("draftOnly", "1");
       const res = await fetch("/api/onboarding/logo", { method: "POST", body });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Upload failed");

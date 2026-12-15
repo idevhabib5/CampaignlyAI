@@ -20,6 +20,7 @@ export default async function DashboardPage() {
     whatsapp,
     alerts,
     entitlement,
+    setup,
   ] = await Promise.all([
     prisma.campaign.findMany({
       where: { userId: user.id },
@@ -44,6 +45,7 @@ export default async function DashboardPage() {
       take: 5,
     }),
     getEntitlement(user.id),
+    prisma.onboardingWorkspace.findUnique({ where: { userId: user.id }, select: { confirmedAt: true, creativeId: true } }),
   ]);
 
   const fullTotals = allCampaigns.reduce(
@@ -81,7 +83,19 @@ export default async function DashboardPage() {
         }
       />
 
-      {isEmptyTenant && (
+      {setup?.confirmedAt && (
+        <section className="card mb-6 flex flex-wrap items-center justify-between gap-4 p-5">
+          <div>
+            <h2 className="font-semibold text-teal-950">Your marketing workspace</h2>
+            <p className="mt-1 text-sm text-slate-600">Review your business profile, complimentary ad and sample WhatsApp reply.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/onboarding#draft" className="btn-secondary">{setup.creativeId ? "View draft" : "Review ad setup"}</Link>
+            <Link href="/onboarding#preview" className="btn-secondary">WhatsApp preview</Link>
+          </div>
+        </section>
+      )}
+      {isEmptyTenant && !setup?.confirmedAt && (
         <div className="mb-6 rounded-xl border border-dashed border-teal-200 bg-teal-50/60 px-5 py-6">
           <h2 className="font-semibold text-teal-950">Welcome — your workspace is ready</h2>
           <p className="mt-1 text-sm text-slate-600">

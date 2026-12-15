@@ -8,6 +8,7 @@ export function LocationSearchInput({
   value,
   onChange,
   required,
+  hideLabel,
   id = "location",
   error,
   hint,
@@ -15,6 +16,7 @@ export function LocationSearchInput({
   value: string;
   onChange: (next: string) => void;
   required?: boolean;
+  hideLabel?: boolean;
   id?: string;
   error?: string;
   hint?: string;
@@ -65,9 +67,9 @@ export function LocationSearchInput({
 
   return (
     <div ref={wrapRef} className="relative">
-      <label className="label" htmlFor={id}>
+      {!hideLabel && <label className="label" htmlFor={id}>
         Location{required ? "" : " (optional for now)"}
-      </label>
+      </label>}
       <input
         id={id}
         className={`input ${error ? "border-red-400 focus:border-red-500 focus:ring-red-100" : ""}`}

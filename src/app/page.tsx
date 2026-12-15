@@ -5,17 +5,21 @@ import {
   ArrowRight,
   BarChart3,
   Check,
+  ClipboardList,
   Megaphone,
   MessageCircle,
+  ScanSearch,
   Search,
   Sparkles,
+  Target,
   Users,
 } from "lucide-react";
 import { MarketingFooter, MarketingNav } from "@/components/marketing-shell";
-import { PLANS } from "@/lib/utils";
+import PricingCards from "@/components/pricing-cards";
+import WhatsAppDemo from "@/components/whatsapp-demo";
+import { Clock3, Gauge, Headphones } from "lucide-react";
+import MarketingReadinessPreview from "@/components/marketing-readiness-preview";
 import WorkflowShowcase from "@/components/workflow-showcase";
-
-const pricingPlans = PLANS.filter((p) => ["STARTER", "GROWTH", "PRO"].includes(p.id));
 
 const capabilities = [
   { icon: Sparkles, label: "AI Ad Creation" },
@@ -135,29 +139,6 @@ const faqs = [
   },
 ];
 
-const waMessages = [
-  {
-    from: "customer" as const,
-    text: "Hi, I saw your fitness introduction offer. Is it suitable for beginners?",
-  },
-  {
-    from: "ai" as const,
-    text: "Hi! Yes, our introductory classes are designed for beginners. Would you prefer morning or evening sessions?",
-  },
-  {
-    from: "customer" as const,
-    text: "Evenings would be better. How do I get started?",
-  },
-  {
-    from: "ai" as const,
-    text: "I can help you with that. Would you like our team to contact you about available evening sessions?",
-  },
-  {
-    from: "customer" as const,
-    text: "Yes, please. I'm interested in starting this week.",
-  },
-];
-
 const sampleLeads = [
   { name: "Olivia M.", enquiry: "Fitness trial", interest: "High", next: "Contact customer" },
   { name: "Jack R.", enquiry: "Membership pricing", interest: "Medium", next: "Follow up" },
@@ -253,7 +234,10 @@ export default function HomePage() {
           </p>
           <div className="mt-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {howSteps.map((s) => (
-              <div key={s.step} className="card p-5">
+              <div
+                key={s.step}
+                className="card p-5 transition duration-200 ease-out hover:-translate-y-1 hover:border-[#0F766E] hover:bg-teal-50/40 hover:shadow-md hover:shadow-teal-900/10 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+              >
                 <div className="text-xs font-bold tracking-wide text-teal-700">Step {s.step}</div>
                 <h3 className="mt-2 font-semibold text-teal-950">{s.title}</h3>
                 <p className="mt-2 text-sm text-slate-600">{s.body}</p>
@@ -287,14 +271,15 @@ export default function HomePage() {
           <p className="text-center text-sm font-semibold text-teal-900">
             Explore the tools behind each step
           </p>
-          <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            {capabilities.map((c) => (
+          <div className="mt-8 grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-6 lg:gap-4">
+            {capabilities.map((c, i) => (
               <div
                 key={c.label}
-                className="flex flex-col items-center gap-3 rounded-2xl border border-[var(--line)] bg-white px-3 py-4 text-center"
+                className="tool-icon-enter flex flex-col items-center gap-3 text-center"
+                style={{ animationDelay: `${i * 80}ms` }}
               >
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-white">
-                  <c.icon className="h-5 w-5" />
+                <div className="glass-icon flex h-12 w-12 items-center justify-center rounded-2xl border border-white/60 bg-white/40 shadow-sm shadow-teal-900/5 backdrop-blur-md transition duration-200 ease-out hover:-translate-y-1 hover:border-[#0F766E]/35 hover:bg-white/55 hover:shadow-md hover:shadow-teal-900/10 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+                  <c.icon className="h-5 w-5 text-[#0F766E]" strokeWidth={2} />
                 </div>
                 <span className="text-xs font-semibold text-teal-950 sm:text-sm">{c.label}</span>
               </div>
@@ -404,7 +389,10 @@ export default function HomePage() {
                 body: "Track upcoming follow-ups and spot conversations that need attention.",
               },
             ].map((c) => (
-              <div key={c.title} className="card p-5">
+              <div
+                key={c.title}
+                className="card p-5 transition duration-200 ease-out hover:-translate-y-1 hover:border-[#0F766E] hover:bg-teal-50/40 hover:shadow-md hover:shadow-teal-900/10 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+              >
                 <h3 className="font-semibold text-teal-950">
                   {c.title}
                 </h3>
@@ -413,14 +401,17 @@ export default function HomePage() {
             ))}
           </div>
 
-          <div className="card mt-10 overflow-hidden">
+          <div className="card mt-10 overflow-x-hidden overflow-y-visible">
             <div className="border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
               Sample demonstration data
             </div>
             {/* Mobile cards */}
             <div className="divide-y divide-[var(--line)] sm:hidden">
               {sampleLeads.map((row) => (
-                <div key={row.name} className="space-y-1.5 px-4 py-4 text-sm">
+                <div
+                  key={row.name}
+                  className="origin-center space-y-1.5 px-4 py-4 text-sm transition duration-200 ease-out hover:z-10 hover:scale-[1.03] hover:bg-teal-50/70 hover:shadow-md hover:shadow-teal-900/10 motion-reduce:transition-none motion-reduce:hover:scale-100"
+                >
                   <div className="font-semibold text-teal-950">{row.name}</div>
                   <div className="text-slate-600">{row.enquiry}</div>
                   <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
@@ -436,28 +427,27 @@ export default function HomePage() {
                 </div>
               ))}
             </div>
-            {/* Desktop table */}
-            <div className="hidden overflow-x-auto sm:block">
-              <table className="w-full min-w-[36rem] text-left text-sm">
-                <thead className="border-b border-[var(--line)] text-xs uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Customer</th>
-                    <th className="px-4 py-3 font-semibold">Enquiry</th>
-                    <th className="px-4 py-3 font-semibold">Interest</th>
-                    <th className="px-4 py-3 font-semibold">Next action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sampleLeads.map((row) => (
-                    <tr key={row.name} className="border-b border-[var(--line)] last:border-0">
-                      <td className="px-4 py-3 font-medium text-teal-950">{row.name}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.enquiry}</td>
-                      <td className="px-4 py-3 text-teal-800">{row.interest}</td>
-                      <td className="px-4 py-3 text-slate-600">{row.next}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            {/* Desktop grid table (div rows so hover scale works) */}
+            <div className="hidden min-w-[36rem] sm:block">
+              <div className="grid grid-cols-4 border-b border-[var(--line)] px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <span>Customer</span>
+                <span>Enquiry</span>
+                <span>Interest</span>
+                <span>Next action</span>
+              </div>
+              <div className="divide-y divide-[var(--line)]">
+                {sampleLeads.map((row) => (
+                  <div
+                    key={row.name}
+                    className="grid origin-center grid-cols-4 px-4 py-3 text-sm transition duration-200 ease-out hover:z-10 hover:scale-[1.03] hover:bg-teal-50/70 hover:shadow-md hover:shadow-teal-900/10 motion-reduce:transition-none motion-reduce:hover:scale-100"
+                  >
+                    <span className="font-medium text-teal-950">{row.name}</span>
+                    <span className="text-slate-600">{row.enquiry}</span>
+                    <span className="text-teal-800">{row.interest}</span>
+                    <span className="text-slate-600">{row.next}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -473,73 +463,41 @@ export default function HomePage() {
       {/* WhatsApp */}
       <section
         id="whatsapp"
-        className="scroll-mt-20 border-t border-teal-900/10 bg-white py-16 sm:py-20"
+        aria-labelledby="whatsapp-heading"
+        className="scroll-mt-20 border-t border-teal-900/10 bg-[radial-gradient(ellipse_at_20%_55%,#dbf4ee,transparent_50%),linear-gradient(white,var(--surface))] py-16 sm:py-20"
       >
-        <div className="mx-auto grid max-w-6xl gap-12 px-4 sm:px-6 lg:grid-cols-2 lg:items-center">
-          <div className="card order-2 overflow-hidden p-0 shadow-lg shadow-teal-900/5 lg:order-1">
-            <div className="bg-[#075e54] px-4 py-3 text-sm font-semibold text-white">
-              Illustrative WhatsApp conversation
-            </div>
-            <div className="space-y-2 bg-[#ece5dd] p-4">
-              {waMessages.map((m, i) => (
-                <div
-                  key={i}
-                  className={`flex ${m.from === "customer" ? "justify-start" : "justify-end"}`}
-                >
-                  <div
-                    className={`max-w-[85%] rounded-xl px-3 py-2 text-sm shadow-sm ${
-                      m.from === "customer"
-                        ? "rounded-bl-md bg-white text-teal-950"
-                        : "rounded-br-md bg-[#dcf8c6] text-teal-950"
-                    }`}
-                  >
-                    {m.text}
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-col gap-3 border-t border-[var(--line)] bg-white px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-              <div className="text-xs leading-relaxed text-slate-600">
-                <span className="font-semibold text-teal-900">Customer interest:</span> High
-                <span className="mx-1.5 text-slate-300">·</span>
-                <span className="font-semibold text-teal-900">Recommended:</span> Personal follow-up
-              </div>
-              <span className="inline-flex w-fit rounded-full bg-teal-700 px-3 py-1 text-xs font-semibold text-white">
-                Take over conversation
-              </span>
-            </div>
-          </div>
-
-          <div className="lg:order-2">
+        <div className="mx-auto grid max-w-xl gap-7 px-4 sm:px-6 lg:max-w-6xl lg:grid-cols-2 lg:gap-x-16 lg:gap-y-6">
+          <div className="self-end lg:col-start-2">
             <SectionLabel>WhatsApp AI Assistant</SectionLabel>
-            <h2 className={h2Class}>
-              Keep customer conversations moving, even when you&apos;re busy.
+            <h2 id="whatsapp-heading" className={h2Class}>
+              Turn conversations into <span className="text-[var(--brand)]">customers.</span>
             </h2>
-            <p className="mt-3 text-slate-600">
-              Your AI assistant helps answer common questions using your business information,
-              recognise customer interest and support timely follow-ups through WhatsApp. When a
-              conversation needs personal attention, you can step in yourself.
+            <p className="mt-3 leading-relaxed text-[var(--muted)]">
+              Answer enquiries, follow up automatically and spot customers who are ready to buy.
+              Try replying as Olivia, then take over as the studio owner.
             </p>
-            <ul className="mt-6 space-y-3 text-sm text-slate-600">
-              {[
-                "AI-assisted customer replies",
-                "Business-specific responses",
-                "Customer intent recognition",
-                "Follow-up scheduling",
-                "Lead interest scoring",
-                "Human takeover controls",
-                "Customer opt-out handling",
-              ].map((item) => (
-                <li key={item} className="flex gap-2">
-                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
-                  <span>{item}</span>
+          </div>
+          <WhatsAppDemo />
+          <div className="lg:col-start-2">
+            <ul className="space-y-4">
+              {([
+                [Sparkles, "Instant AI replies", "Answer questions using your business details."],
+                [Clock3, "Intelligent follow-ups", "Continue the conversation at the right time."],
+                [Gauge, "Customer intent scoring", "See which enquiries signal buying interest."],
+                [Headphones, "Human takeover", "Step in when a customer needs you."],
+              ] as const).map(([Icon, title, detail]) => (
+                <li key={title} className="flex items-center gap-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-teal-100/60 text-[var(--brand)]">
+                    <Icon size={19} aria-hidden="true" />
+                  </span>
+                  <div>
+                    <strong className="text-[15px] text-[var(--ink)]">{title}</strong>
+                    <p className="text-sm text-[var(--muted)]">{detail}</p>
+                  </div>
                 </li>
               ))}
             </ul>
-            <Link
-              href="/register"
-              className="btn-primary mt-8 w-full justify-center rounded-full sm:w-auto"
-            >
+            <Link href="/register" className="btn-primary mt-7 w-full justify-center rounded-full sm:w-auto">
               Start your free trial <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
@@ -560,7 +518,10 @@ export default function HomePage() {
           </p>
           <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {industries.map((ind) => (
-              <div key={ind.title} className="card p-5">
+              <div
+                key={ind.title}
+                className="card p-5 transition duration-200 ease-out hover:-translate-y-1 hover:border-[#0F766E] hover:bg-teal-50/40 hover:shadow-md hover:shadow-teal-900/10 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+              >
                 <h3 className="font-semibold text-teal-950">
                   {ind.title}
                 </h3>
@@ -578,68 +539,20 @@ export default function HomePage() {
       </section>
 
       {/* Pricing */}
-      <section id="pricing" className="scroll-mt-20 border-t border-teal-900/10 bg-white py-16 sm:py-20">
+      <section id="pricing" className="scroll-mt-20 border-t border-teal-900/10 bg-[radial-gradient(ellipse_at_50%_52%,#dff6ef,transparent_68%),linear-gradient(white,var(--surface))] py-16 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="mx-auto max-w-2xl text-center">
-            <SectionLabel>Simple pricing</SectionLabel>
-            <h2 className={`${h2Class} mx-auto text-center`}>
-              Choose a plan that grows with your business.
-            </h2>
-            <p className="mt-3 text-slate-600">
-              Start with a 14-day free trial and explore how Campaignly can support your advertising
-              and customer follow-ups.
-            </p>
-          </div>
-          <div className="mt-10 grid gap-5 sm:mt-12 md:grid-cols-3">
-            {pricingPlans.map((plan) => {
-              const popular = "popular" in plan && Boolean(plan.popular);
-              return (
-                <div
-                  key={plan.id}
-                  className={`card relative flex flex-col p-5 sm:p-6 ${
-                    popular ? "mt-2 ring-2 ring-teal-700 shadow-lg shadow-teal-900/10 md:mt-0" : ""
-                  }`}
-                >
-                  {popular && (
-                    <div className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-[var(--accent)] px-3 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                      Recommended
-                    </div>
-                  )}
-                  <div className="font-semibold text-teal-950">{plan.name}</div>
-                  <div className="mt-3 font-display text-4xl font-semibold text-teal-950">
-                    A${plan.price}
-                    <span className="text-base font-sans font-normal text-slate-500">
-                      /{plan.period}
-                    </span>
-                  </div>
-                  {"annualPrice" in plan && plan.annualPrice > 0 && (
-                    <div className="mt-1 text-xs text-slate-500">
-                      or A${plan.annualPrice}/year (incl. GST)
-                    </div>
-                  )}
-                  <ul className="mt-6 flex-1 space-y-3 text-sm text-slate-600">
-                    {plan.features.map((f) => (
-                      <li key={f} className="flex gap-2">
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
-                        <span>
-                          {f === "RAG-enhanced creatives"
-                            ? "Research-informed creative suggestions"
-                            : f === "WhatsApp nurturing"
-                              ? "WhatsApp follow-ups"
-                              : f === "Performance sync"
-                                ? "Campaign performance insights"
-                                : f}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                  <Link href="/register" className="btn-primary mt-8 w-full rounded-full text-center">
-                    Start free trial
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
+          <PricingCards>
+            <div className="mx-auto max-w-2xl text-center">
+              <SectionLabel>Simple pricing</SectionLabel>
+              <h2 className={`${h2Class} mx-auto text-center`}>
+                Choose a plan that grows with your business.
+              </h2>
+              <p className="mt-3 text-slate-600">
+                Start with a 14-day free trial and explore how Campaignly can support your advertising
+                and customer follow-ups.
+              </p>
+            </div>
+          </PricingCards>
           <p className="mt-8 text-center text-sm text-slate-500">
             All prices are in Australian dollars and include GST. Advertising spend is separate from
             your Campaignly subscription.{" "}
@@ -684,58 +597,48 @@ export default function HomePage() {
       {/* Assessment */}
       <section
         id="resources"
-        className="scroll-mt-20 border-t border-teal-900/10 bg-white py-16 sm:py-20"
+        aria-labelledby="readiness-title"
+        className="scroll-mt-20 overflow-hidden border-t border-teal-900/10 bg-[radial-gradient(ellipse_at_76%_50%,#d4f3eb,transparent_53%),linear-gradient(white,var(--surface))] py-16 sm:py-20"
       >
-        <div className="mx-auto grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-2 lg:items-center">
-          <div>
+        <div className="mx-auto grid max-w-xl gap-8 px-4 sm:px-6 lg:max-w-6xl lg:grid-cols-2 lg:gap-x-16 lg:gap-y-7">
+          <div className="self-end">
             <SectionLabel>Free marketing assessment</SectionLabel>
-            <h2 className={h2Class}>
-              How ready is your business to turn advertising into enquiries?
+            <h2 id="readiness-title" className={h2Class}>
+              Discover what’s holding <span className="text-[var(--brand)]">your marketing back.</span>
             </h2>
-            <p className="mt-3 text-slate-600">
-              Answer a few quick questions about your advertising, creative process and lead
-              management. Receive a marketing readiness score with practical recommendations.
+            <p className="mt-3 leading-relaxed text-[var(--muted)]">
+              Find out how ready your business is to turn Facebook and Instagram ads into
+              customer enquiries. Get a personalised score and practical recommendations
+              for your next campaign.
             </p>
-            <ul className="mt-6 space-y-3 text-sm text-slate-600">
-              {[
-                "A personalised readiness score out of 100",
-                "An assessment of your current marketing process",
-                "Recommendations based on your answers",
-                "Suggested areas for improvement",
-              ].map((item) => (
-                <li key={item} className="flex gap-2">
-                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
-                  <span>{item}</span>
+          </div>
+          <MarketingReadinessPreview />
+          <div>
+            <ul className="space-y-4">
+              {([
+                [Target, "Personalised readiness score", "See where your marketing stands out of 100."],
+                [ScanSearch, "Identify opportunities", "Discover gaps in your advertising and lead management."],
+                [ClipboardList, "Actionable recommendations", "Know what to improve before your next campaign."],
+              ] as const).map(([Icon, title, detail]) => (
+                <li key={title} className="group flex items-center gap-3">
+                  <span className="glass-icon grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-white/60 bg-white/40 text-[#0F766E] shadow-sm shadow-teal-900/5 backdrop-blur-md motion-safe:transition duration-200 ease-out motion-safe:group-hover:-translate-y-1 motion-safe:group-hover:border-[#0F766E]/35 motion-safe:group-hover:bg-white/55 motion-safe:group-hover:shadow-md motion-reduce:transition-none">
+                    <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+                  </span>
+                  <div>
+                    <strong className="text-[15px] text-[var(--ink)]">{title}</strong>
+                    <p className="text-sm text-[var(--muted)]">{detail}</p>
+                  </div>
                 </li>
               ))}
             </ul>
             <Link
               href="/diagnostic"
-              className="btn-primary mt-8 w-full justify-center rounded-full sm:w-auto"
+              className="btn-primary group mt-8 w-full justify-center rounded-full sm:w-auto"
             >
-              Check my marketing readiness <ArrowRight className="h-4 w-4" />
+              Get my free assessment
+              <ArrowRight aria-hidden="true" className="h-4 w-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-1 motion-safe:group-focus-visible:translate-x-1" />
             </Link>
-            <p className="mt-3 text-xs text-slate-500">Free assessment · No subscription required</p>
-          </div>
-          <div className="card p-6 text-center shadow-lg shadow-teal-900/5 sm:p-8">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Example scorecard
-            </p>
-            <p className="mt-4 text-sm font-medium text-teal-800">Marketing readiness</p>
-            <p className="mt-2 font-display text-5xl font-semibold text-teal-950">72/100</p>
-            <div className="mt-6 space-y-2 text-left text-sm text-slate-600">
-              <p className="font-semibold text-teal-950">Your suggested priorities</p>
-              {[
-                "Review your ad creative process",
-                "Centralise customer enquiries",
-                "Improve follow-up consistency",
-              ].map((p) => (
-                <p key={p} className="flex gap-2">
-                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
-                  {p}
-                </p>
-              ))}
-            </div>
+            <p className="mt-3 text-xs text-[var(--muted)]">Free assessment · No subscription required</p>
           </div>
         </div>
       </section>

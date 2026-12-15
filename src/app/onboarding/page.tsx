@@ -1,808 +1,555 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import Image from "next/image";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
-  BRAND_FONTS,
-  BRAND_TONES,
-  COMMUNICATION_STYLES,
-  INDUSTRIES,
-  cn,
-  parseJson,
-} from "@/lib/utils";
-import { LocationSearchInput } from "@/components/onboarding/location-search-input";
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ClipboardList,
+  Globe,
+  LoaderCircle,
+  PenLine,
+  Sparkles,
+} from "lucide-react";
 import { LogoUploadField } from "@/components/onboarding/logo-upload-field";
+import { LocationSearchInput } from "@/components/onboarding/location-search-input";
 import {
-  firstErrorStep,
-  validateOnboardingFields,
-  type OnboardingField,
-  type OnboardingFieldErrors,
-} from "@/lib/services/onboarding/validation";
+  initialDraft,
+  mergeSuggestions,
+  labels,
+  choices,
+  steps,
+  type Draft,
+  type Field,
+  type Method,
+} from "@/lib/services/onboarding/profile";
+import { validateOnboardingFields } from "@/lib/services/onboarding/validation";
+import { request, Results, type Workspace } from "./results";
 
-type Business = {
-  businessName: string;
-  industry: string;
-  industryOther: string | null;
-  category: string | null;
-  brandTone: string;
-  brandFont: string;
-  communicationStyle: string;
-  targetAudience: string | null;
-  website: string | null;
-  location: string | null;
-  services: string | null;
-  brandColors: string | null;
-  logoUrl: string | null;
-  onboardingStep: number;
-  onboardingComplete: boolean;
-  aiRecommendations: string | null;
+const methods = [
+  {
+    id: "website",
+    icon: Globe,
+    title: "Import my website",
+    copy: "Start with a public website. We’ll look for services, location and brand details.",
+  },
+  {
+    id: "describe",
+    icon: PenLine,
+    title: "Describe my business",
+    copy: "Paste a business introduction or write a few sentences in your own words.",
+  },
+  {
+    id: "guided",
+    icon: ClipboardList,
+    title: "Guide me step by step",
+    copy: "Answer short questions yourself. You can ask AI for suggestions along the way.",
+  },
+] as const;
+const examples: Partial<Record<Field, string>> = {
+  businessName: "Momentum Fitness",
+  category: "Group fitness classes",
+  services: "Beginner classes and personal training. Seven-day pass for A$25.",
+  targetAudience: "Local adults looking for beginner-friendly classes",
+  website: "https://yourbusiness.com.au",
+  industryOther: "Describe your industry",
 };
+const required: Field[] = [
+  "businessName",
+  "industry",
+  "category",
+  "location",
+  "services",
+  "targetAudience",
+];
 
-type Recs = {
-  suggestedAudience?: string;
-  suggestedTone?: string;
-  suggestedBudget?: number;
-  suggestedCategory?: string;
-  tips?: string[];
-  source?: string;
-  model?: string;
-};
-
-const TOTAL_STEPS = 4;
-const DEFAULT_PRIMARY = "#0F766E";
-const DEFAULT_SECONDARY = "#F97316";
-
-export default function OnboardingPage() {
-  const router = useRouter();
-  const [step, setStep] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+export default function Onboarding() {
+  const [d, setDraft] = useState<Draft>(initialDraft());
+  const [workspace, setWorkspace] = useState<Workspace>();
+  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<OnboardingFieldErrors>({});
-  const [aiMode, setAiMode] = useState<"loading" | "live" | "mock_or_unconfigured">("loading");
-  const [providers, setProviders] = useState<{ gemini?: boolean; groq?: boolean }>({});
-  const [colorsTouched, setColorsTouched] = useState(false);
-  const [recsDismissed, setRecsDismissed] = useState(false);
-  const [recsEditing, setRecsEditing] = useState(false);
-  const [editDraft, setEditDraft] = useState({
-    suggestedAudience: "",
-    suggestedTone: "",
-    suggestedCategory: "",
+  const [busy, setBusy] = useState("");
+  const [approved, setApproved] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
+  const queue = useRef(Promise.resolve());
+  const changed = useRef(false);
+  const f = d.form;
+  const step = workspace ? 3 : d.step;
+  const errors: Partial<Record<Field, string>> = validateOnboardingFields({
+    ...f,
+    complete: true,
   });
-  const [form, setForm] = useState({
-    businessName: "",
-    industry: "Fitness",
-    industryOther: "",
-    category: "",
-    brandTone: "professional",
-    brandFont: "system",
-    communicationStyle: "friendly",
-    targetAudience: "",
-    website: "",
-    location: "",
-    services: "",
-    primaryColor: DEFAULT_PRIMARY,
-    secondaryColor: DEFAULT_SECONDARY,
-    logoUrl: "",
-  });
-  const [recs, setRecs] = useState<Recs | null>(null);
-
+  const missing = Object.keys(errors) as Field[];
+  const guided = d.method === "guided";
   useEffect(() => {
-    fetch("/api/onboarding")
-      .then((r) => r.json())
+    let active = true;
+    request()
       .then((data) => {
-        setAiMode(data.aiMode === "live" ? "live" : "mock_or_unconfigured");
-        setProviders(data.providers || {});
-        if (data.business) {
-          const b = data.business as Business;
-          const colors = parseJson<{ primary?: string; secondary?: string }>(b.brandColors, {});
-          const rawStep = b.onboardingComplete ? 1 : b.onboardingStep || 1;
-          setStep(Math.min(Math.max(rawStep, 1), TOTAL_STEPS));
-          setForm({
-            businessName: b.businessName || "",
-            industry: b.industry || "Fitness",
-            industryOther: b.industryOther || "",
-            category: b.category || "",
-            brandTone: b.brandTone || "professional",
-            brandFont: b.brandFont || "system",
-            communicationStyle: b.communicationStyle || "friendly",
-            targetAudience: b.targetAudience || "",
-            website: b.website || "",
-            location: b.location || "",
-            services: b.services || "",
-            primaryColor: colors.primary || DEFAULT_PRIMARY,
-            secondaryColor: colors.secondary || DEFAULT_SECONDARY,
-            logoUrl: b.logoUrl || "",
-          });
-          if (colors.primary || colors.secondary) setColorsTouched(true);
-          setRecs(parseJson(b.aiRecommendations, null));
-        }
+        if (!active) return;
+        if (data.business?.onboardingComplete) setWorkspace(data);
+        else setDraft(data.draft || initialDraft(data.business));
+        setLoaded(true);
       })
-      .catch(() => setAiMode("mock_or_unconfigured"))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (active)
+          setError("Could not load your profile. Please reload to try again.");
+      });
+    return () => {
+      active = false;
+    };
   }, []);
-
-  function brandColorsJson() {
-    return JSON.stringify({
-      primary: form.primaryColor,
-      secondary: form.secondaryColor,
-    });
+  useEffect(() => {
+    const target =
+      location.hash === "#draft" || location.hash === "#preview"
+        ? document.getElementById(location.hash.slice(1))
+        : null;
+    if (target) target.scrollIntoView({ block: "start" });
+    else window.scrollTo(0, 0);
+  }, [step]);
+  function save(value: Draft) {
+    const job = queue.current
+      .catch(() => {})
+      .then(async () => {
+        await request({ action: "save", draft: value });
+      });
+    queue.current = job;
+    return job;
   }
-
-  function clearField(key: OnboardingField) {
-    setFieldErrors((prev) => {
-      if (!prev[key]) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-  }
-
-  function applyFieldErrors(errors: OnboardingFieldErrors, jump = true) {
-    setFieldErrors(errors);
-    const keys = Object.keys(errors) as OnboardingField[];
-    if (!keys.length) {
-      setError("");
-      return;
-    }
-    setError("Fix the highlighted fields below — each box shows what to enter.");
-    if (jump) {
-      const target = firstErrorStep(errors);
-      if (target !== step) setStep(target);
-    }
-  }
-
-  function validateClient(forStep: number, complete = false): OnboardingFieldErrors {
-    return validateOnboardingFields({
-      step: complete ? TOTAL_STEPS : forStep,
-      complete,
-      businessName: form.businessName,
-      industry: form.industry,
-      industryOther: form.industryOther,
-      category: form.category,
-      targetAudience: form.targetAudience,
-      location: form.location,
-      services: form.services,
-    });
-  }
-
-  function inputClass(key: OnboardingField) {
-    return cn("input", fieldErrors[key] && "border-red-400 focus:border-red-500 focus:ring-red-100");
-  }
-
-  function FieldHint({ field, hint }: { field: OnboardingField; hint: string }) {
-    if (fieldErrors[field]) {
-      return <p className="mt-1 text-xs text-red-600">{fieldErrors[field]}</p>;
-    }
-    return <p className="mt-1 text-[11px] text-slate-500">{hint}</p>;
-  }
-
-  async function save(opts: {
-    nextStep: number;
-    complete?: boolean;
-    refreshRecommendations?: boolean;
-  }) {
-    // Validate before advancing/completing; allow back without extra checks
-    if (opts.nextStep > step || opts.complete || opts.refreshRecommendations) {
-      const errors = validateClient(opts.complete ? TOTAL_STEPS : step, opts.complete);
-      if (Object.keys(errors).length) {
-        applyFieldErrors(errors, Boolean(opts.complete));
-        return;
-      }
-    }
-
-    setSaving(true);
+  useEffect(() => {
+    if (!loaded || workspace || !changed.current || busy) return;
+    let active = true;
+    setStatus("Saving…");
+    const timer = setTimeout(() => {
+      save(d)
+        .then(() => {
+          if (active) setStatus("Saved");
+        })
+        .catch(() => {
+          if (active) setStatus("Unsaved · retry before leaving");
+        });
+    }, 500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [d, loaded, workspace, busy]);
+  function update(patch: Partial<Draft>) {
+    changed.current = true;
+    setApproved(false);
     setError("");
-    setFieldErrors({});
-    try {
-      const res = await fetch("/api/onboarding", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          businessName: form.businessName,
-          industry: form.industry,
-          industryOther: form.industryOther || undefined,
-          category: form.category,
-          brandTone: form.brandTone,
-          brandFont: form.brandFont,
-          communicationStyle: form.communicationStyle,
-          targetAudience: form.targetAudience,
-          website: form.website,
-          location: form.location,
-          services: form.services,
-          brandColors: brandColorsJson(),
-          logoUrl: form.logoUrl || undefined,
-          step: opts.nextStep,
-          complete: opts.complete,
-          refreshRecommendations: opts.refreshRecommendations,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (data.fieldErrors && typeof data.fieldErrors === "object") {
-          applyFieldErrors(data.fieldErrors as OnboardingFieldErrors, Boolean(opts.complete));
-          return;
-        }
-        throw new Error(data.error || "Save failed");
-      }
-      setRecs(parseJson(data.business?.aiRecommendations, null));
-      setRecsDismissed(false);
-      setRecsEditing(false);
-      if (opts.complete) {
-        router.push("/dashboard");
-        router.refresh();
-        return;
-      }
-      setStep(opts.nextStep);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
-    } finally {
-      setSaving(false);
-    }
+    setDraft((prev) => ({ ...prev, ...patch }));
   }
-
-  async function onNext(e: FormEvent) {
-    e.preventDefault();
-    if (step < TOTAL_STEPS) {
-      const goingToRecs = step === 3;
-      await save({
-        nextStep: step + 1,
-        refreshRecommendations: goingToRecs,
-      });
+  function edit(k: Field, value: string) {
+    changed.current = true;
+    setApproved(false);
+    setError("");
+    setDraft((prev) => ({
+      ...prev,
+      form: { ...prev.form, [k]: value },
+      sources: { ...prev.sources, [k]: "You" },
+    }));
+  }
+  function choose(method: Method) {
+    update({
+      ...(method !== d.method ? mergeSuggestions(d, {}, {}, []) : {}),
+      method,
+      step: 1,
+    });
+    setShowErrors(false);
+  }
+  async function submit(action: "analyse" | "confirm" | "exit") {
+    if (busy) return;
+    setError("");
+    if (action === "confirm" && (missing.length || !approved)) {
+      setShowErrors(true);
+      setError(
+        missing.length
+          ? "Complete the highlighted details."
+          : "Confirm the details before continuing.",
+      );
+      document.getElementById(missing[0] || "approve")?.focus();
       return;
     }
-    await save({ nextStep: TOTAL_STEPS, complete: true, refreshRecommendations: !recs });
+    setBusy(action);
+    try {
+      if (action === "exit") {
+        await save(d);
+        location.assign("/");
+        return;
+      }
+      if (action === "confirm") {
+        await queue.current.catch(() => {});
+        const result = await request({ action, approved, draft: d });
+        setWorkspace({ business: result.business, confirmed: true });
+        return;
+      }
+      await save(d).catch(() => {});
+      const result = await request({ action, draft: d });
+      update(
+        mergeSuggestions(d, result.values, result.sources, result.warnings),
+      );
+      setShowErrors(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Please try again.");
+    } finally {
+      setBusy("");
+    }
   }
-
-  async function goBack() {
-    const prev = Math.max(1, step - 1);
-    await save({ nextStep: prev });
-  }
-
-  async function regenerate() {
-    setRecsDismissed(false);
-    await save({ nextStep: step, refreshRecommendations: true });
-  }
-
-  function acceptRecommendations(source: Recs | typeof editDraft) {
-    setForm((prev) => ({
-      ...prev,
-      targetAudience: source.suggestedAudience?.trim() || prev.targetAudience,
-      brandTone: source.suggestedTone?.trim() || prev.brandTone,
-      category: source.suggestedCategory?.trim() || prev.category,
-    }));
-    setRecsEditing(false);
-    setRecsDismissed(false);
-  }
-
-  if (loading) {
+  function field(k: Field) {
+    const source = d.sources[k];
+    const options = choices[k];
+    const invalid = showErrors && errors[k];
+    const common = {
+      id: k,
+      value: f[k],
+      className: "input mt-1.5",
+      onChange: (e: { target: { value: string } }) => edit(k, e.target.value),
+      "aria-invalid": !!invalid,
+    };
     return (
-      <div className="grid min-h-screen place-items-center text-slate-600">Loading onboarding...</div>
+      <div key={k} className={k === "services" ? "sm:col-span-2" : ""}>
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <label htmlFor={k} className="text-sm font-semibold text-teal-950">
+            {labels[k]}
+            {required.includes(k) || k === "industryOther" ? " *" : ""}
+          </label>
+          {source &&
+            (/^https:\/\//.test(source) ? (
+              <a
+                className="text-xs text-teal-700 underline"
+                href={source}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Website source
+              </a>
+            ) : (
+              <span className="text-xs text-teal-700">{source}</span>
+            ))}
+        </div>
+        {options ? (
+          <select {...common}>
+            <option value="">Select {labels[k].toLowerCase()}</option>
+            {options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        ) : k === "location" ? (
+          <div className="mt-1.5">
+            <LocationSearchInput
+              hideLabel
+              value={f.location}
+              onChange={(v) => edit(k, v)}
+            />
+          </div>
+        ) : k === "services" || k === "targetAudience" ? (
+          <textarea
+            {...common}
+            rows={3}
+            maxLength={k === "services" ? 3000 : 1000}
+            placeholder={examples[k]}
+          />
+        ) : (
+          <input {...common} maxLength={1000} placeholder={examples[k]} />
+        )}
+        {invalid && <p className="mt-1 text-sm text-red-700">{invalid}</p>}
+      </div>
     );
   }
-
+  const basics = (
+    <>
+      {field("businessName")}
+      {field("industry")}
+      {f.industry === "Other" && field("industryOther")}
+      {field("location")}
+      {field("category")}
+      {field("services")}
+    </>
+  );
+  const review = step === 2;
   return (
-    <div className="min-h-screen bg-hero-mesh">
-      <div className="mx-auto max-w-2xl px-4 py-10">
-        <div className="inline-flex items-center gap-2">
-          <Image src="/brand/logo-mark.svg" alt="" width={32} height={32} />
-          <span className="font-display text-2xl font-semibold text-teal-950">
+    <div className="min-h-screen bg-[var(--surface)] bg-dash-grid bg-grid pb-16 text-[var(--ink)]">
+      <header className="border-b border-[var(--line)] bg-white">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-4">
+          <Link
+            href="/"
+            className="font-display text-xl font-semibold text-teal-950"
+          >
             Campaignly<span className="text-orange-600">.AI</span>
-          </span>
-        </div>
-        <h1 className="mt-4 font-display text-3xl font-semibold text-teal-950">
-          Set up your business
-        </h1>
-        <p className="mt-2 text-sm text-slate-600">
-          Step {step} of {TOTAL_STEPS} — progress saves to your account so you can resume anytime.
-        </p>
-        <div className="mt-4 flex gap-2">
-          {Array.from({ length: TOTAL_STEPS }, (_, i) => i + 1).map((s) => (
-            <div
-              key={s}
-              className={`h-1.5 flex-1 rounded-full ${s <= step ? "bg-teal-700" : "bg-teal-100"}`}
-            />
-          ))}
-        </div>
-        <p className="mt-3 text-xs text-slate-500">
-          AI recommendations:{" "}
-          {aiMode === "loading" ? (
-            <span className="font-semibold text-slate-500">Checking…</span>
-          ) : aiMode === "live" ? (
-            <span className="font-semibold text-emerald-700">
-              Live
-              {providers.gemini && providers.groq
-                ? " (Gemini primary, Groq fallback)"
-                : providers.gemini
-                  ? " (Gemini)"
-                  : " (Groq)"}
-            </span>
-          ) : (
-            <span className="font-semibold text-amber-700">
-              Not live — set GEMINI_API_KEY / GROQ_API_KEY and USE_MOCK_AI=false
-            </span>
-          )}
-        </p>
-
-        <form onSubmit={onNext} className="card mt-8 space-y-4 p-6">
-          {error && (
-            <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-              {error}
-              {Object.keys(fieldErrors).length > 0 && (
-                <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs">
-                  {(Object.entries(fieldErrors) as [OnboardingField, string][]).map(([k, msg]) => (
-                    <li key={k}>{msg}</li>
-                  ))}
-                </ul>
-              )}
+          </Link>
+          {loaded && !workspace && (
+            <div className="flex flex-wrap items-center justify-end gap-1">
+              <span role="status" className="text-xs text-slate-500">
+                {status}
+              </span>
+              <button
+                className="btn-ghost"
+                disabled={!!busy}
+                onClick={() => submit("exit")}
+              >
+                Save & exit
+              </button>
             </div>
           )}
-
-          {step === 1 && (
-            <>
-              <h2 className="font-semibold text-teal-950">Business basics</h2>
-              <p className="text-xs text-slate-500">
-                Only a business name is required to continue — other fields help personalize ads later.
-              </p>
-              <div>
-                <label className="label">Business name</label>
-                <input
-                  className={inputClass("businessName")}
-                  aria-invalid={Boolean(fieldErrors.businessName)}
-                  placeholder="e.g. Pulse Fit Studio"
-                  value={form.businessName}
-                  onChange={(e) => {
-                    clearField("businessName");
-                    setForm({ ...form, businessName: e.target.value });
-                  }}
-                />
-                <FieldHint field="businessName" hint="Shown on ads and your dashboard." />
-              </div>
-              <div>
-                <label className="label">Industry</label>
-                <select
-                  className={inputClass("industry")}
-                  aria-invalid={Boolean(fieldErrors.industry)}
-                  value={form.industry}
-                  onChange={(e) => {
-                    clearField("industry");
-                    clearField("industryOther");
-                    setForm({ ...form, industry: e.target.value });
-                  }}
-                >
-                  {INDUSTRIES.map((i) => (
-                    <option key={i} value={i}>
-                      {i}
-                    </option>
-                  ))}
-                </select>
-                <FieldHint field="industry" hint="Pick the closest match — use Other if needed." />
-              </div>
-              {form.industry === "Other" && (
-                <div>
-                  <label className="label">Describe your industry</label>
-                  <input
-                    className={inputClass("industryOther")}
-                    aria-invalid={Boolean(fieldErrors.industryOther)}
-                    placeholder="e.g. Pet grooming"
-                    value={form.industryOther}
-                    onChange={(e) => {
-                      clearField("industryOther");
-                      setForm({ ...form, industryOther: e.target.value });
-                    }}
-                  />
-                  <FieldHint field="industryOther" hint="Required only when Industry is Other." />
-                </div>
+        </div>
+      </header>
+      <main className="mx-auto max-w-5xl break-words px-4 pt-8 sm:pt-12">
+        <ol className="mb-10 grid grid-cols-4 gap-2 sm:gap-4">
+          {steps.map((name, i) => (
+            <li
+              key={name}
+              aria-current={step === i ? "step" : undefined}
+              className={`border-t-[3px] pt-2 text-xs font-medium sm:text-sm ${step >= i ? "border-teal-700 text-teal-800" : "border-slate-200 text-slate-500"}`}
+            >
+              {step > i ? (
+                <Check className="mr-1 inline" size={14} />
+              ) : (
+                <span className="mr-1 hidden sm:inline">0{i + 1}</span>
               )}
-              <div>
-                <label className="label">Service category (optional for now)</label>
-                <input
-                  className={inputClass("category")}
-                  aria-invalid={Boolean(fieldErrors.category)}
-                  placeholder="e.g. Gym & Personal Training"
-                  value={form.category}
-                  onChange={(e) => {
-                    clearField("category");
-                    setForm({ ...form, category: e.target.value });
-                  }}
-                />
-                <FieldHint
-                  field="category"
-                  hint="Optional while exploring — needed before you finish onboarding."
-                />
-              </div>
-            </>
-          )}
-
-          {step === 2 && (
-            <>
-              <h2 className="font-semibold text-teal-950">Brand voice & look</h2>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="label">Brand tone</label>
-                  <select
-                    className="input"
-                    value={form.brandTone}
-                    onChange={(e) => setForm({ ...form, brandTone: e.target.value })}
-                  >
-                    {BRAND_TONES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="label">Communication style</label>
-                  <select
-                    className="input"
-                    value={form.communicationStyle}
-                    onChange={(e) => setForm({ ...form, communicationStyle: e.target.value })}
-                  >
-                    {COMMUNICATION_STYLES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="label">Brand font</label>
-                  <select
-                    className="input"
-                    value={form.brandFont}
-                    onChange={(e) => setForm({ ...form, brandFont: e.target.value })}
-                  >
-                    {BRAND_FONTS.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <LogoUploadField
-                logoUrl={form.logoUrl}
-                colorsLocked={colorsTouched}
-                onLogoChange={(url) => setForm((f) => ({ ...f, logoUrl: url }))}
-                onColorsFromLogo={(colors) => {
-                  setForm((f) => ({
-                    ...f,
-                    primaryColor: colors.primary,
-                    secondaryColor: colors.secondary,
-                  }));
-                  setColorsTouched(true);
-                }}
-              />
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="label">Primary brand color</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      className="h-11 w-14 cursor-pointer rounded border border-[var(--line)]"
-                      value={form.primaryColor}
-                      onChange={(e) => {
-                        setColorsTouched(true);
-                        setForm({ ...form, primaryColor: e.target.value });
-                      }}
-                    />
-                    <input
-                      className="input"
-                      value={form.primaryColor}
-                      onChange={(e) => {
-                        setColorsTouched(true);
-                        setForm({ ...form, primaryColor: e.target.value });
-                      }}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="label">Secondary brand color</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="color"
-                      className="h-11 w-14 cursor-pointer rounded border border-[var(--line)]"
-                      value={form.secondaryColor}
-                      onChange={(e) => {
-                        setColorsTouched(true);
-                        setForm({ ...form, secondaryColor: e.target.value });
-                      }}
-                    />
-                    <input
-                      className="input"
-                      value={form.secondaryColor}
-                      onChange={(e) => {
-                        setColorsTouched(true);
-                        setForm({ ...form, secondaryColor: e.target.value });
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-
-          {step === 3 && (
-            <>
-              <h2 className="font-semibold text-teal-950">Audience & services</h2>
-              <p className="text-xs text-slate-500">
-                You can continue to AI tips with these empty — fill them before finishing.
+              {name}
+            </li>
+          ))}
+        </ol>
+        {!loaded ? (
+          <p role="status">{error || "Loading your profile…"}</p>
+        ) : workspace ? (
+          <Results workspace={workspace} />
+        ) : step === 0 ? (
+          <>
+            <div className="mx-auto max-w-2xl text-center">
+              <p className="text-sm font-medium text-teal-700">
+                Welcome to Campaignly
               </p>
-              <div>
-                <label className="label">Target audience (optional for now)</label>
-                <textarea
-                  className={cn(inputClass("targetAudience"), "min-h-[80px]")}
-                  aria-invalid={Boolean(fieldErrors.targetAudience)}
-                  placeholder="Who should see your ads?"
-                  value={form.targetAudience}
-                  onChange={(e) => {
-                    clearField("targetAudience");
-                    setForm({ ...form, targetAudience: e.target.value });
-                  }}
-                />
-                <FieldHint
-                  field="targetAudience"
-                  hint="e.g. Busy professionals 25–40 who want evening classes."
-                />
-              </div>
-              <LocationSearchInput
-                value={form.location}
-                error={fieldErrors.location}
-                hint="City or service area — search or type freely."
-                onChange={(location) => {
-                  clearField("location");
-                  setForm({ ...form, location });
-                }}
-              />
-              <div>
-                <label className="label">Services / offers (optional for now)</label>
-                <textarea
-                  className={cn(inputClass("services"), "min-h-[70px]")}
-                  aria-invalid={Boolean(fieldErrors.services)}
-                  placeholder="What do you sell or offer?"
-                  value={form.services}
-                  onChange={(e) => {
-                    clearField("services");
-                    setForm({ ...form, services: e.target.value });
-                  }}
-                />
-                <FieldHint field="services" hint="Short phrase is fine, e.g. Personal training packages." />
-              </div>
-              <div>
-                <label className="label">Website (optional)</label>
-                <input
-                  className="input"
-                  type="url"
-                  placeholder="https://"
-                  value={form.website}
-                  onChange={(e) => setForm({ ...form, website: e.target.value })}
-                />
-                <p className="mt-1 text-[11px] text-slate-500">Leave blank if you do not have one yet.</p>
-              </div>
-            </>
-          )}
-
-          {step === 4 && (
-            <div className="space-y-4">
-              <h2 className="font-semibold text-teal-950">Review & AI personalization</h2>
-              <div className="rounded-xl border border-[var(--line)] p-4 text-sm text-slate-600">
-                <div className="font-semibold text-teal-950">Profile summary</div>
-                <p className="mt-2">
-                  {form.businessName} · {form.industry}
-                  {form.category ? ` · ${form.category}` : ""}
-                </p>
-                <p className="mt-1">
-                  Tone: {form.brandTone} / {form.communicationStyle}
-                </p>
-                <p className="mt-1">{form.location}</p>
-                {form.targetAudience && <p className="mt-1">{form.targetAudience}</p>}
-                <div className="mt-3 flex items-center gap-2">
-                  <span
-                    className="inline-block h-5 w-5 rounded"
-                    style={{ background: form.primaryColor }}
+              <h1 className="mt-3 font-display text-4xl font-semibold tracking-tight text-teal-950 sm:text-5xl">
+                Let’s get to know your business.
+              </h1>
+              <p className="mt-4 text-slate-600">
+                Start with what you have. We’ll prepare your marketing profile,
+                one complimentary ad draft and a WhatsApp reply preview.
+              </p>
+            </div>
+            <div className="mt-9 grid gap-4 md:grid-cols-3">
+              {methods.map(({ id, icon: Icon, title, copy }) => (
+                <button
+                  key={id}
+                  disabled={!!busy}
+                  className="card group flex flex-col items-start p-6 text-left transition hover:border-teal-600 hover:shadow-md focus-visible:ring-2 focus-visible:ring-teal-700"
+                  onClick={() => choose(id)}
+                >
+                  <span className="rounded-xl bg-teal-50 p-3 text-teal-700">
+                    <Icon />
+                  </span>
+                  <span className="mt-5 text-lg font-semibold text-teal-950">
+                    {title}
+                  </span>
+                  <span className="mb-6 mt-2 text-sm leading-relaxed text-slate-600">
+                    {copy}
+                  </span>
+                  <ArrowRight
+                    className="mt-auto text-teal-700 transition group-hover:translate-x-1"
+                    size={19}
                   />
-                  <span
-                    className="inline-block h-5 w-5 rounded"
-                    style={{ background: form.secondaryColor }}
-                  />
-                  {form.logoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={form.logoUrl}
-                      alt=""
-                      className="h-8 w-8 rounded border border-[var(--line)] object-contain"
+                </button>
+              ))}
+            </div>
+            <p className="mt-6 text-center text-sm text-slate-600">
+              Review everything before saving your profile. Nothing is published
+              or sent.
+            </p>
+            {error && <p role="alert">{error}</p>}
+          </>
+        ) : (
+          <div className="mx-auto max-w-3xl">
+            <button
+              className="btn-ghost mb-3 px-0"
+              disabled={!!busy}
+              onClick={() => update({ step: review ? 1 : 0 })}
+            >
+              <ArrowLeft size={16} />
+              {review ? "Back to details" : "Change method"}
+            </button>
+            <h1 className="font-display text-3xl font-semibold text-teal-950 sm:text-4xl">
+              {review
+                ? "Review your business profile"
+                : methods.find((m) => m.id === d.method)?.title}
+            </h1>
+            <p className="mb-6 mt-3 text-sm leading-relaxed text-slate-600">
+              {review
+                ? "Check names, prices, hours and availability. Remove any claims you cannot confirm. Fields marked * are required."
+                : guided
+                  ? "Start with the basics. You can complete required fields (*) on the next screen."
+                  : "Use public business information only. We send the details to an AI provider to suggest editable profile fields."}
+            </p>
+            <fieldset
+              disabled={!!busy}
+              className="card min-w-0 space-y-5 p-5 sm:p-8"
+            >
+              {!review && !guided ? (
+                d.method === "website" ? (
+                  <>
+                    {field("website")}
+                    <p className="text-sm text-slate-500">
+                      We’ll check up to six public pages on your site and stop
+                      when we have enough information.
+                    </p>
+                  </>
+                ) : (
+                  <label className="block text-sm font-medium">
+                    Business introduction
+                    <textarea
+                      rows={7}
+                      maxLength={6000}
+                      className="input mt-2"
+                      placeholder="We run Momentum Fitness in Melbourne. We offer beginner classes and a seven-day pass for A$25."
+                      value={d.description}
+                      onChange={(e) => update({ description: e.target.value })}
                     />
-                  ) : null}
-                  <span className="text-xs text-slate-500">Brand colors / logo for media & ads</span>
-                </div>
-              </div>
-
-              {!recsDismissed && (
-                <div className="rounded-xl bg-teal-50 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-semibold text-teal-900">AI recommendations</div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className="btn-secondary text-xs"
-                        disabled={saving}
-                        onClick={regenerate}
+                  </label>
+                )
+              ) : (
+                <>
+                  {review &&
+                    d.warnings.map((w, i) => (
+                      <p
+                        className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
+                        key={i}
                       >
-                        Regenerate
-                      </button>
-                      {recs && (
+                        {w}
+                      </p>
+                    ))}
+                  {review && missing.length > 0 && (
+                    <p className="text-sm font-medium text-amber-800">
+                      Still needed: {missing.map((k) => labels[k]).join(", ")}
+                    </p>
+                  )}
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    {basics}
+                    {review && (
+                      <>
+                        {field("targetAudience")}
+                        {field("website")}
+                        {field("brandTone")}
+                        {field("communicationStyle")}
+                      </>
+                    )}
+                  </div>
+                  {review && (
+                    <>
+                      <details
+                        className="border-y border-[var(--line)] py-4"
+                        open={!!f.logoUrl || !!d.sources.primary}
+                      >
+                        <summary className="cursor-pointer font-semibold text-teal-900">
+                          Logo, colours and font · Optional
+                        </summary>
+                        <div className="mt-5 space-y-4">
+                          <LogoUploadField
+                            draftOnly
+                            logoUrl={f.logoUrl}
+                            colorsLocked={
+                              !!d.sources.primary || !!d.sources.secondary
+                            }
+                            onLogoChange={(v) => edit("logoUrl", v)}
+                            onColorsFromLogo={(c) => {
+                              edit("primary", c.primary);
+                              edit("secondary", c.secondary);
+                            }}
+                          />
+                          <div className="grid grid-cols-2 gap-4">
+                            {(["primary", "secondary"] as const).map((k) => (
+                              <label key={k} className="text-sm">
+                                {labels[k]}
+                                <input
+                                  type="color"
+                                  className="mt-1 block h-10 w-full"
+                                  value={f[k]}
+                                  onChange={(e) => edit(k, e.target.value)}
+                                />
+                              </label>
+                            ))}
+                          </div>
+                          {field("brandFont")}
+                        </div>
+                      </details>
+                      <label className="flex items-start gap-3 rounded-xl bg-teal-50 p-4 text-sm text-teal-950">
+                        <input
+                          id="approve"
+                          type="checkbox"
+                          className="mt-1 accent-teal-700"
+                          checked={approved}
+                          onChange={(e) => setApproved(e.target.checked)}
+                        />
+                        I confirm these business details and offers. Use them to
+                        prepare my private draft and sample reply.
+                      </label>
+                    </>
+                  )}
+                </>
+              )}
+              {error && (
+                <p role="alert" className="text-sm text-red-700">
+                  {error}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                {review ? (
+                  <button
+                    className="btn-primary"
+                    onClick={() => submit("confirm")}
+                  >
+                    {busy === "confirm"
+                      ? "Saving profile…"
+                      : "Confirm & prepare workspace"}
+                    <ArrowRight size={16} />
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      className="btn-primary"
+                      disabled={
+                        !guided &&
+                        !(
+                          d.method === "website" ? f.website : d.description
+                        ).trim()
+                      }
+                      onClick={() => submit("analyse")}
+                    >
+                      {busy === "analyse" ? (
                         <>
-                          <button
-                            type="button"
-                            className="btn-secondary text-xs"
-                            onClick={() => {
-                              setEditDraft({
-                                suggestedAudience: recs.suggestedAudience || "",
-                                suggestedTone: recs.suggestedTone || form.brandTone,
-                                suggestedCategory: recs.suggestedCategory || form.category,
-                              });
-                              setRecsEditing(true);
-                            }}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-primary text-xs"
-                            onClick={() => acceptRecommendations(recs)}
-                          >
-                            Accept
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-secondary text-xs"
-                            onClick={() => {
-                              setRecsDismissed(true);
-                              setRecsEditing(false);
-                            }}
-                          >
-                            Dismiss
-                          </button>
+                          <LoaderCircle className="animate-spin" size={18} />{" "}
+                          Preparing suggestions…
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles size={17} />
+                          {d.method === "website"
+                            ? "Analyse website"
+                            : guided
+                              ? "Suggest profile details"
+                              : "Analyse description"}
                         </>
                       )}
-                    </div>
-                  </div>
-                  <p className="mt-2 text-[11px] text-teal-800/80">
-                    Accept fills audience / tone / category into your profile. Dismiss keeps your
-                    current text unchanged.
-                  </p>
-
-                  {recsEditing ? (
-                    <div className="mt-3 space-y-3">
-                      <div>
-                        <label className="label">Suggested audience</label>
-                        <textarea
-                          className="input min-h-[70px]"
-                          value={editDraft.suggestedAudience}
-                          onChange={(e) =>
-                            setEditDraft({ ...editDraft, suggestedAudience: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div>
-                          <label className="label">Suggested tone</label>
-                          <select
-                            className="input"
-                            value={editDraft.suggestedTone}
-                            onChange={(e) =>
-                              setEditDraft({ ...editDraft, suggestedTone: e.target.value })
-                            }
-                          >
-                            {BRAND_TONES.map((t) => (
-                              <option key={t.value} value={t.value}>
-                                {t.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="label">Suggested category</label>
-                          <input
-                            className="input"
-                            value={editDraft.suggestedCategory}
-                            onChange={(e) =>
-                              setEditDraft({ ...editDraft, suggestedCategory: e.target.value })
-                            }
-                          />
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          className="btn-primary text-xs"
-                          onClick={() => acceptRecommendations(editDraft)}
-                        >
-                          Apply edits
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary text-xs"
-                          onClick={() => setRecsEditing(false)}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : recs ? (
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-teal-900/80">
-                      {recs.suggestedAudience && <li>Audience: {recs.suggestedAudience}</li>}
-                      {recs.suggestedTone && <li>Suggested tone: {recs.suggestedTone}</li>}
-                      {recs.suggestedBudget && (
-                        <li>Suggested daily budget: ${recs.suggestedBudget}</li>
-                      )}
-                      {recs.suggestedCategory && <li>Category: {recs.suggestedCategory}</li>}
-                      {recs.tips?.map((t) => (
-                        <li key={t}>{t}</li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="mt-2 text-sm text-teal-800">
-                      Generating tips for your first Meta campaign…
-                    </p>
-                  )}
-                  {recs?.source && (
-                    <p className="mt-3 text-xs text-teal-800/70">
-                      Source: {recs.source}
-                      {recs.model ? ` (${recs.model})` : ""}
-                    </p>
-                  )}
-                </div>
-              )}
-              {recsDismissed && (
-                <div className="rounded-xl border border-dashed border-teal-200 p-4 text-sm text-slate-600">
-                  Recommendations dismissed — your entered values were kept.{" "}
-                  <button
-                    type="button"
-                    className="font-semibold text-teal-700 underline"
-                    onClick={() => setRecsDismissed(false)}
-                  >
-                    Show again
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="flex justify-between pt-2">
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={step === 1 || saving}
-              onClick={goBack}
-            >
-              Back
-            </button>
-            <button className="btn-primary" disabled={saving}>
-              {saving
-                ? "Saving..."
-                : step === TOTAL_STEPS
-                  ? "Finish & open dashboard"
-                  : step === 3
-                    ? "Generate AI tips"
-                    : "Continue"}
-            </button>
+                    </button>
+                    <button
+                      className="btn-secondary"
+                      onClick={() => {
+                        setShowErrors(false);
+                        update({ step: 2 });
+                      }}
+                    >
+                      {guided ? "Review without AI" : "Enter details manually"}
+                    </button>
+                  </>
+                )}
+              </div>
+            </fieldset>
           </div>
-        </form>
-
-        <p className="mt-4 text-center text-xs text-slate-500">
-          Already finished? Edit anytime in{" "}
-          <Link href="/dashboard/settings" className="font-semibold text-teal-700">
-            Settings
-          </Link>
-          .
-        </p>
-      </div>
+        )}
+      </main>
     </div>
   );
 }

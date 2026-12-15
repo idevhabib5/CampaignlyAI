@@ -67,7 +67,7 @@ export async function POST(req: Request) {
     }
 
     // Upsert logo only — do not race a full profile create against step saves
-    await prisma.businessProfile.upsert({
+    if (form.get("draftOnly") !== "1") await prisma.businessProfile.upsert({
       where: { userId: session.id },
       create: {
         userId: session.id,

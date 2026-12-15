@@ -23,6 +23,7 @@ model User {
   updatedAt    DateTime @updatedAt
 
   business            BusinessProfile?
+  onboarding          OnboardingWorkspace?
   creatives           AdCreative[]
   mediaAssets         MediaAsset[]
   campaigns           Campaign[]
@@ -35,6 +36,16 @@ model User {
   nurtureJobs         NurtureJob[]
   adResearchItems     AdResearchItem[]
   industryTemplates   IndustryTemplate[]
+}
+
+model OnboardingWorkspace {
+  userId      String   @id
+  draft       String?
+  confirmedAt DateTime?
+  creativeId  String?
+  reply       String?
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model BusinessProfile {

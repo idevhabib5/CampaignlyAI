@@ -100,13 +100,29 @@ body {
   animation-delay: 350ms;
 }
 
+@keyframes tool-from-above {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tool-icon-enter {
+  animation: tool-from-above 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hero-line,
   .hero-fade,
   .hero-fade-badge,
   .hero-fade-copy,
   .hero-fade-cta,
-  .hero-fade-preview {
+  .hero-fade-preview,
+  .tool-icon-enter {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

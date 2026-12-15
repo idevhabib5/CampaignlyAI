@@ -107,10 +107,7 @@ export async function PUT(req: Request) {
       }
     }
 
-    const shouldRefreshAi =
-      Boolean(data.refreshRecommendations) ||
-      Boolean(data.complete) ||
-      (!existing?.aiRecommendations && (data.step === 4 || data.complete));
+    const shouldRefreshAi = Boolean(data.refreshRecommendations);
 
     let aiRecommendations = existing?.aiRecommendations || null;
     if (shouldRefreshAi) {

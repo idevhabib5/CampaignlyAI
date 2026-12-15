@@ -3,32 +3,47 @@ export const runtime = "nodejs";
 
 import { NextResponse } from "next/server";
 import {
+  OAUTH_REDIRECT_COOKIE,
   OAUTH_STATE_COOKIE,
   buildGoogleAuthorizeUrl,
   createOAuthState,
+  getAppBaseUrl,
   isGoogleOAuthConfigured,
+  isHttpsRequest,
+  resolveGoogleRedirectUri,
+  resolveRequestOrigin,
 } from "@/lib/services/google-oauth";
 
+const OAUTH_COOKIE_MAX_AGE = 10 * 60;
+
 /** Start Google OAuth — redirects the browser to Google. */
-export async function GET() {
+export async function GET(req: Request) {
+  const origin = resolveRequestOrigin(req);
+  const fallbackBase = getAppBaseUrl();
+
   if (!isGoogleOAuthConfigured()) {
     return NextResponse.redirect(
       new URL(
         "/login?error=" + encodeURIComponent("Google sign-in is not configured"),
-        process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
+        origin || fallbackBase
       )
     );
   }
 
   const state = createOAuthState();
-  const url = buildGoogleAuthorizeUrl(state);
+  const redirectUri = resolveGoogleRedirectUri(req);
+  const url = buildGoogleAuthorizeUrl(state, redirectUri);
+  const secure = isHttpsRequest(req);
+
   const res = NextResponse.redirect(url);
-  res.cookies.set(OAUTH_STATE_COOKIE, state, {
+  const cookieBase = {
     httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    secure,
     path: "/",
-    maxAge: 10 * 60,
-  });
+    maxAge: OAUTH_COOKIE_MAX_AGE,
+  };
+  res.cookies.set(OAUTH_STATE_COOKIE, state, cookieBase);
+  res.cookies.set(OAUTH_REDIRECT_COOKIE, redirectUri, cookieBase);
   return res;
 }
