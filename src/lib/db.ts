@@ -40,7 +40,9 @@ function createPrismaClient() {
   });
 }
 
-export const prisma = globalForPrisma.prisma ?? createPrismaClient();
+// A dev-server hot reload can retain a client from before the workspace model existed.
+const cached = globalForPrisma.prisma;
+export const prisma = cached?.onboardingWorkspace ? cached : createPrismaClient();
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;

@@ -563,37 +563,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* FAQ */}
-      <section
-        id="faq"
-        className="scroll-mt-20 border-t border-teal-900/10 bg-[var(--surface)] py-16 sm:py-20"
-      >
-        <div className="mx-auto max-w-3xl px-4 sm:px-6">
-          <div className="text-center">
-            <SectionLabel>Frequently asked questions</SectionLabel>
-            <h2 className={`${h2Class} mx-auto`}>Questions? We&apos;ve got answers.</h2>
-          </div>
-          <div className="mt-10 space-y-3">
-            {faqs.map((item) => (
-              <details
-                key={item.q}
-                className="group rounded-2xl border border-[var(--line)] bg-white open:shadow-sm"
-              >
-                <summary className="cursor-pointer list-none px-4 py-4 text-sm font-semibold text-teal-950 marker:content-none sm:px-5 sm:text-base [&::-webkit-details-marker]:hidden">
-                  <span className="flex items-start justify-between gap-3 text-left">
-                    <span className="min-w-0 flex-1">{item.q}</span>
-                    <span className="shrink-0 text-teal-600 transition group-open:rotate-45">+</span>
-                  </span>
-                </summary>
-                <p className="border-t border-[var(--line)] px-4 py-4 text-sm leading-relaxed text-slate-600 sm:px-5">
-                  {item.a}
-                </p>
-              </details>
-            ))}
-          </div>
-        </div>
-      </section>
-
       {/* Assessment */}
       <section
         id="resources"
@@ -639,6 +608,37 @@ export default function HomePage() {
               <ArrowRight aria-hidden="true" className="h-4 w-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-1 motion-safe:group-focus-visible:translate-x-1" />
             </Link>
             <p className="mt-3 text-xs text-[var(--muted)]">Free assessment · No subscription required</p>
+          </div>
+        </div>
+      </section>
+
+      {/* FAQ */}
+      <section
+        id="faq"
+        className="scroll-mt-20 border-t border-teal-900/10 bg-[var(--surface)] py-16 sm:py-20"
+      >
+        <div className="mx-auto max-w-3xl px-4 sm:px-6">
+          <div className="text-center">
+            <SectionLabel>Frequently asked questions</SectionLabel>
+            <h2 className={`${h2Class} mx-auto`}>Questions? We&apos;ve got answers.</h2>
+          </div>
+          <div className="mt-10 space-y-3">
+            {faqs.map((item) => (
+              <details
+                key={item.q}
+                className="group rounded-2xl border border-[var(--line)] bg-white open:shadow-sm"
+              >
+                <summary className="cursor-pointer list-none px-4 py-4 text-sm font-semibold text-teal-950 marker:content-none sm:px-5 sm:text-base [&::-webkit-details-marker]:hidden">
+                  <span className="flex items-start justify-between gap-3 text-left">
+                    <span className="min-w-0 flex-1">{item.q}</span>
+                    <span className="shrink-0 text-teal-600 transition group-open:rotate-45">+</span>
+                  </span>
+                </summary>
+                <p className="border-t border-[var(--line)] px-4 py-4 text-sm leading-relaxed text-slate-600 sm:px-5">
+                  {item.a}
+                </p>
+              </details>
+            ))}
           </div>
         </div>
       </section>

@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import { findWebsiteLogo } from "@/lib/services/onboarding/website";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
@@ -12,6 +13,22 @@ export async function POST(req: Request) {
   try {
     const session = await requireSession();
     const contentType = req.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      const input = await req.json().catch(() => null);
+      if (typeof input?.url !== "string" || input.url.length > 1500)
+        return jsonError("Enter a public website or image address.");
+      try {
+        const image = await findWebsiteLogo(input.url);
+        if (image.url.href.length > 1000) throw Error("Logo URL too long");
+        const brandColors = await extractBrandColors(image.buffer);
+        return jsonOk({ logoUrl: image.url.href, brandColors });
+      } catch {
+        return jsonError(
+          "We couldn’t read a logo from this address. Try a direct PNG, JPEG or WebP link, or upload the logo.",
+          422,
+        );
+      }
+    }
     if (!contentType.includes("multipart/form-data")) {
       return jsonError("Expected multipart/form-data", 400);
     }
@@ -59,29 +76,30 @@ export async function POST(req: Request) {
       },
     });
 
-    let brandColors = { primary: "#0F766E", secondary: "#F97316" };
+    let brandColors = null;
     try {
       brandColors = await extractBrandColors(buffer);
     } catch {
-      /* keep defaults */
+      /* No colour suggestion for images without visible pixels. */
     }
 
     // Upsert logo only — do not race a full profile create against step saves
-    if (form.get("draftOnly") !== "1") await prisma.businessProfile.upsert({
-      where: { userId: session.id },
-      create: {
-        userId: session.id,
-        businessName: "My Business",
-        industry: "Local Services",
-        logoUrl: uploaded.url,
-        brandColors: JSON.stringify(brandColors),
-        onboardingStep: 2,
-        onboardingComplete: false,
-      },
-      update: {
-        logoUrl: uploaded.url,
-      },
-    });
+    if (form.get("draftOnly") !== "1")
+      await prisma.businessProfile.upsert({
+        where: { userId: session.id },
+        create: {
+          userId: session.id,
+          businessName: "My Business",
+          industry: "Local Services",
+          logoUrl: uploaded.url,
+          brandColors: JSON.stringify(brandColors),
+          onboardingStep: 2,
+          onboardingComplete: false,
+        },
+        update: {
+          logoUrl: uploaded.url,
+        },
+      });
 
     return jsonOk({
       logoUrl: uploaded.url,

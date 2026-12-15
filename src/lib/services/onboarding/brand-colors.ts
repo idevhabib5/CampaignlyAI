@@ -49,9 +49,9 @@ function colorDistance(
  */
 export async function extractBrandColors(buffer: Buffer): Promise<BrandColorPair> {
   const sharp = (await import("sharp")).default;
-  const { data, info } = await sharp(buffer)
+  const { data, info } = await sharp(buffer,{limitInputPixels: 25000000})
     .resize(64, 64, { fit: "inside" })
-    .removeAlpha()
+    .toColourspace("srgb").ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
 
@@ -59,6 +59,7 @@ export async function extractBrandColors(buffer: Buffer): Promise<BrandColorPair
   const channels = info.channels || 3;
 
   for (let i = 0; i < data.length; i += channels) {
+    if(channels===4 && data[i+3]<128)continue;
     const r = data[i];
     const g = data[i + 1];
     const b = data[i + 2];
@@ -78,7 +79,9 @@ export async function extractBrandColors(buffer: Buffer): Promise<BrandColorPair
     }
   }
 
-  const scored = [...buckets.values()]
+  const all = [...buckets.values()];
+  const ink = all.filter(({r,g,b})=>Math.min(r,g,b)<235);
+  const scored = (ink.length ? ink : all)
     .map((bucket) => {
       const r = bucket.r / bucket.count;
       const g = bucket.g / bucket.count;
@@ -92,8 +95,8 @@ export async function extractBrandColors(buffer: Buffer): Promise<BrandColorPair
     })
     .sort((a, b) => b.score - a.score);
 
-  const fallback: BrandColorPair = { primary: "#0F766E", secondary: "#F97316" };
-  if (scored.length === 0) return fallback;
+
+  if (scored.length === 0) throw Error("No visible logo pixels");
 
   const primary = scored[0];
   let secondary = scored.find(

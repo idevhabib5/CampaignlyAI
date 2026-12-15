@@ -7,23 +7,14 @@ import {
   MessageCircle,
   Sparkles,
 } from "lucide-react";
-import type { Profile } from "@/lib/services/onboarding/profile";
+import type { z } from "zod";
+import type { workspaceSchema } from "@/lib/services/onboarding/workspace";
 
-type Ad = {
-  id: string;
-  headline: string;
-  primaryText: string;
-  cta: string;
-  description: string | null;
-  complianceStatus: string;
-};
-export type Workspace = {
-  business: Profile & { onboardingComplete: boolean };
-  ad?: Ad;
-  removed?: boolean;
-  reply?: string;
-  confirmed: boolean;
-};
+type Payload = z.infer<typeof workspaceSchema>;
+export type Workspace = Pick<Payload, "confirmed"> &
+  Partial<Pick<Payload, "reply" | "ad" | "removed">> & {
+    business: NonNullable<Payload["business"]>;
+  };
 export async function request(
   body?: unknown,
   endpoint = "/api/onboarding/workspace",
@@ -90,6 +81,7 @@ export function Results({ workspace: w }: { workspace: Workspace }) {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    if (!w.confirmed) return;
     if (!w.ad && !w.removed) void run("ad");
     if (!w.reply) void run("reply");
   }, [w]);

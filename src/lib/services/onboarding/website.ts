@@ -36,11 +36,13 @@ export function websiteUrl(input: string, host?: string) {
 
 // Keep the original host and certificate check, but connect only to the
 // public address we checked. Recheck every redirect before connecting.
-async function read(
+async function readResource(
   url: URL,
   signal: AbortSignal,
+  allowImage: boolean,
   redirects = 0,
-): Promise<{ html: string; url: URL }> {
+): Promise<{ buffer: Buffer; url: URL; image: boolean }> {
+  signal.throwIfAborted();
   const records = await Promise.race([
     lookup(url.hostname, { family: 4, all: true }),
     new Promise<never>((_, reject) =>
@@ -62,7 +64,9 @@ async function read(
         lookup: (_host, _opts, cb) => cb(null, records[0].address, 4),
         headers: {
           "User-Agent": "CampaignlyProfile/1.0",
-          Accept: "text/html",
+          Accept: allowImage
+            ? "image/png,image/jpeg,image/webp,text/html"
+            : "text/html",
           "Accept-Encoding": "identity",
         },
       },
@@ -77,12 +81,13 @@ async function read(
           res.destroy();
           try {
             resolve(
-              read(
+              readResource(
                 websiteUrl(
                   new URL(res.headers.location, url).href,
                   url.hostname,
                 ),
                 signal,
+                allowImage,
                 redirects + 1,
               ),
             );
@@ -91,10 +96,9 @@ async function read(
           }
           return;
         }
-        if (
-          status !== 200 ||
-          !/^text\/html\b/i.test(res.headers["content-type"] || "")
-        ) {
+        const mime = res.headers["content-type"] || "";
+        const image = allowImage && /^image\/(png|jpeg|webp)\b/i.test(mime);
+        if (status !== 200 || (!image && !/^text\/html\b/i.test(mime))) {
           res.destroy();
           reject(Error("Page unavailable"));
           return;
@@ -104,14 +108,14 @@ async function read(
         res.on("error", reject);
         res.on("data", (part: Buffer) => {
           size += part.length;
-          if (size > 750000) {
+          if (size > (image ? 8 * 1024 * 1024 : 750000)) {
             res.destroy(Error("Too large"));
             return;
           }
           parts.push(part);
         });
         res.on("end", () =>
-          resolve({ html: Buffer.concat(parts).toString("utf8"), url }),
+          resolve({ buffer: Buffer.concat(parts), url, image }),
         );
       },
     );
@@ -119,17 +123,64 @@ async function read(
   });
 }
 
+async function read(url: URL, signal: AbortSignal) {
+  const page = await readResource(url, signal, false);
+  return { url: page.url, html: page.buffer.toString("utf8") };
+}
+
+export async function findWebsiteLogo(input: string) {
+  const signal = AbortSignal.timeout(15000);
+  const first = await readResource(websiteUrl(input.trim()), signal, true);
+  if (first.image) return first;
+  const page = parseSite(first.buffer.toString("utf8"), first.url);
+  for (const candidate of page.logos.slice(0, 3)) {
+    try {
+      const result = await readResource(
+        websiteUrl(candidate, first.url.hostname),
+        signal,
+        true,
+      );
+      if (result.image) return result;
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
+  throw Error("No usable logo");
+}
+
 export function parseSite(html: string, url: URL) {
   let hidden = 0,
     text = "",
     title = "",
     tag = "",
-    logo = "",
+    structured = "",
+    inJson = false,
     colour = "";
   const links = new Set<string>();
+  const logos = new Set<string>(),
+    icons = new Set<string>();
+  function addLogo(raw: unknown, icon = false) {
+    if (typeof raw !== "string" || !raw.trim()) return;
+    try {
+      const image = websiteUrl(new URL(raw, url).href, url.hostname);
+      if (
+        image.href.length <= 1000 &&
+        image.href !== url.href &&
+        !/\.(svg|ico)$/i.test(image.pathname)
+      )
+        (icon ? icons : logos).add(image.href);
+    } catch {
+      /* Unsupported or external asset. */
+    }
+  }
+
   const skip = new Set(["script", "style", "noscript", "svg", "template"]);
   const parser = new Parser({
     onopentag(name, a) {
+      if (name === "script" && !hidden && a.type === "application/ld+json") {
+        inJson = true;
+        structured = "";
+      }
       if (skip.has(name)) hidden++;
       tag = name;
       if (hidden) return;
@@ -142,22 +193,24 @@ export function parseSite(html: string, url: URL) {
       )
         colour = a.content;
       if (
-        (name === "a" && a.href) ||
-        (name === "img" &&
-          a.src &&
-          /logo/i.test([a.alt, a.class, a.src].join(" ")))
+        name === "link" &&
+        /(?:^|\s)(apple-touch-icon|icon)(?:\s|$)/i.test(a.rel)
+      )
+        addLogo(a.href, true);
+      if (name === "meta" && /^(og:logo|logo)$/i.test(a.property || a.itemprop))
+        addLogo(a.content);
+      if (
+        name === "img" &&
+        /logo/i.test([a.alt, a.class, a.src, a.itemprop].join(" "))
       ) {
+        const src = a["data-src"] || a.src;
+        if (src?.startsWith("/_next/image?"))
+          addLogo(new URL(src, url).searchParams.get("url"));
+        else addLogo(src);
+      }
+      if (name === "a" && a.href) {
         try {
-          const target = websiteUrl(
-            new URL(name === "a" ? a.href : a.src, url).href,
-            url.hostname,
-          );
-          if (
-            name === "img" &&
-            !logo &&
-            /\.(png|jpg|jpeg|webp)$/i.test(target.pathname)
-          )
-            logo = target.href;
+          const target = websiteUrl(new URL(a.href, url).href, url.hostname);
           if (
             name === "a" &&
             /about|contact|services|pricing|prices|faq|location|menu|offers|products/i.test(
@@ -171,10 +224,27 @@ export function parseSite(html: string, url: URL) {
       }
     },
     onclosetag(name) {
+      if (name === "script" && inJson) {
+        inJson = false;
+        try {
+          const data = JSON.parse(structured);
+          const entries = Array.isArray(data)
+            ? data
+            : [
+                data,
+                ...(Array.isArray(data?.["@graph"]) ? data["@graph"] : []),
+              ];
+          for (const entry of entries)
+            addLogo(entry?.logo?.url ?? entry?.logo?.contentUrl ?? entry?.logo);
+        } catch {
+          /* Ignore malformed metadata. */
+        }
+      }
       if (skip.has(name)) hidden--;
       tag = "";
     },
     ontext(v) {
+      if (inJson && structured.length < 64000) structured += v;
       if (!hidden) {
         if (tag === "title") title += v;
         else if (text.length < 18000) text += " " + v;
@@ -187,7 +257,8 @@ export function parseSite(html: string, url: URL) {
     title: title.trim().slice(0, 180),
     text: text.replace(/\s+/g, " ").trim().slice(0, 4000),
     links: [...links],
-    logo,
+    logo: [...logos, ...icons][0] || "",
+    logos: [...new Set([...logos, ...icons])],
     colour,
   };
 }

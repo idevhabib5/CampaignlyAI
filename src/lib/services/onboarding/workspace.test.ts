@@ -91,3 +91,60 @@ test("stops once the homepage answers all discovery questions", async () => {
   }));
   assert.equal(pages.length, 1);
 });
+import { readStoredDraft, workspaceSchema } from "./workspace";
+
+test("distinguishes missing, valid and corrupt saved drafts without throwing", () => {
+  const draft = initialDraft();
+  assert.deepEqual(readStoredDraft(null), { draft: null, invalidDraft: false });
+  assert.deepEqual(readStoredDraft(JSON.stringify(draft)), {
+    draft,
+    invalidDraft: false,
+  });
+  for (const raw of ["{", "", "null", '{"step":1}', '{"form":{}}']) {
+    assert.deepEqual(readStoredDraft(raw), { draft: null, invalidDraft: true });
+  }
+});
+test("workspace accepts new and returning users and rejects incomplete payloads", () => {
+  const empty = {
+    business: null,
+    draft: null,
+    ad: null,
+    confirmed: false,
+    removed: false,
+  };
+  assert.ok(workspaceSchema.safeParse(empty).success);
+  assert.ok(
+    workspaceSchema.safeParse({
+      ...empty,
+      business: {
+        businessName: "Acme",
+        industry: "Fitness",
+        category: null,
+        onboardingComplete: false,
+      },
+    }).success,
+  );
+  assert.ok(!workspaceSchema.safeParse({}).success);
+  assert.ok(!workspaceSchema.safeParse({ ...empty, confirmed: true }).success);
+  assert.ok(
+    !workspaceSchema.safeParse({ ...empty, draft: { step: 1 } }).success,
+  );
+});
+test("website logos prefer structured branding over icons, without external images", () => {
+  const site = parseSite(
+    '<link rel="icon" href="/small.png"><script type="application/ld+json">{"@graph":[{"logo":{"url":"/brand.png"}}]}</script><img src="https://elsewhere.com/logo.png">',
+    websiteUrl("example.com"),
+  );
+  assert.deepEqual(site.logos, [
+    "https://example.com/brand.png",
+    "https://example.com/small.png",
+  ]);
+  assert.equal(site.text, "");
+});
+test("website icons can supply a logo when there is no logo img", () => {
+  const site = parseSite(
+    '<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/logo.png">',
+    websiteUrl("example.com"),
+  );
+  assert.equal(site.logo, "https://example.com/logo.png");
+});

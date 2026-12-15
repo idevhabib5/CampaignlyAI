@@ -12,7 +12,7 @@ import {
   PenLine,
   Sparkles,
 } from "lucide-react";
-import { LogoUploadField } from "@/components/onboarding/logo-upload-field";
+import { BrandReview } from "@/components/onboarding/brand-review";
 import { LocationSearchInput } from "@/components/onboarding/location-search-input";
 import {
   initialDraft,
@@ -25,6 +25,7 @@ import {
   type Method,
 } from "@/lib/services/onboarding/profile";
 import { validateOnboardingFields } from "@/lib/services/onboarding/validation";
+import { workspaceSchema } from "@/lib/services/onboarding/workspace";
 import { request, Results, type Workspace } from "./results";
 
 const methods = [
@@ -67,6 +68,8 @@ const required: Field[] = [
 export default function Onboarding() {
   const [d, setDraft] = useState<Draft>(initialDraft());
   const [workspace, setWorkspace] = useState<Workspace>();
+  const [attempt, setAttempt] = useState(0);
+  const [invalidDraft, setInvalidDraft] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -84,22 +87,80 @@ export default function Onboarding() {
   const missing = Object.keys(errors) as Field[];
   const guided = d.method === "guided";
   useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
     let active = true;
-    request()
-      .then((data) => {
+    async function load() {
+      try {
+        const response = await fetch("/api/onboarding/workspace", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
         if (!active) return;
-        if (data.business?.onboardingComplete) setWorkspace(data);
-        else setDraft(data.draft || initialDraft(data.business));
+        if (response.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        if (!response.ok) {
+          setError(
+            response.status === 503
+              ? "The profile database is temporarily unavailable."
+              : "The profile service could not load your information.",
+          );
+          return;
+        }
+        const parsed = workspaceSchema.safeParse(await response.json());
+        if (!active) return;
+        if (!parsed.success) {
+          setError(
+            "We received an incomplete profile. Your saved information has not been changed.",
+          );
+          return;
+        }
+        const data = parsed.data;
+        if (data.business?.onboardingComplete) {
+          setWorkspace({ ...data, business: data.business });
+        } else {
+          const restored =
+            data.draft ?? initialDraft(data.business ?? undefined);
+          // Older drafts could contain a homepage where an image was expected.
+          if (
+            restored.form.logoUrl &&
+            /^https?:\/\/[^/?#]+\/?$/i.test(restored.form.logoUrl)
+          ) {
+            restored.form.website ||= restored.form.logoUrl;
+            restored.form.logoUrl = "";
+          }
+          setDraft(restored);
+          if (data.invalidDraft) {
+            setInvalidDraft(true);
+            setError(
+              "Your saved setup draft could not be read. Retry or continue from your business profile. New edits will replace the unreadable draft.",
+            );
+            return;
+          }
+        }
         setLoaded(true);
-      })
-      .catch(() => {
-        if (active)
-          setError("Could not load your profile. Please reload to try again.");
-      });
+      } catch (e) {
+        if (!active) return;
+        setError(
+          controller.signal.aborted
+            ? "Loading took too long. Please try again."
+            : e instanceof SyntaxError
+              ? "The profile service returned an unreadable response."
+              : "Could not reach Campaignly. Check your connection and try again.",
+        );
+      } finally {
+        window.clearTimeout(timer);
+      }
+    }
+    void load();
     return () => {
       active = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, []);
+  }, [attempt]);
   useEffect(() => {
     const target =
       location.hash === "#draft" || location.hash === "#preview"
@@ -315,7 +376,53 @@ export default function Onboarding() {
           ))}
         </ol>
         {!loaded ? (
-          <p role="status">{error || "Loading your profile…"}</p>
+          <section className="card mx-auto max-w-lg p-7 text-center shadow-lg shadow-teal-900/5">
+            {error ? (
+              <>
+                <h1 className="font-display text-2xl font-semibold text-teal-950">
+                  Your profile couldn’t be loaded
+                </h1>
+                <p role="alert" className="my-4 text-sm text-slate-600">
+                  {error}
+                </p>
+                <div className="flex flex-wrap justify-center gap-3">
+                  <button
+                    className="btn-primary"
+                    onClick={() => {
+                      setError("");
+                      setInvalidDraft(false);
+                      setAttempt((n) => n + 1);
+                    }}
+                  >
+                    Retry
+                  </button>
+                  {invalidDraft && (
+                    <button
+                      className="btn-secondary"
+                      onClick={() => {
+                        setError("");
+                        setInvalidDraft(false);
+                        setLoaded(true);
+                      }}
+                    >
+                      Continue from saved profile
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p
+                role="status"
+                className="flex items-center justify-center gap-3 font-medium text-teal-800"
+              >
+                <LoaderCircle
+                  className="motion-safe:animate-spin"
+                  aria-hidden="true"
+                />{" "}
+                Loading your profile…
+              </p>
+            )}
+          </section>
         ) : workspace ? (
           <Results workspace={workspace} />
         ) : step === 0 ? (
@@ -441,28 +548,29 @@ export default function Onboarding() {
                     <>
                       <details
                         className="border-y border-[var(--line)] py-4"
-                        open={!!f.logoUrl || !!d.sources.primary}
+                        open={!!f.logoUrl || !!d.sources.primary || !!f.website}
                       >
                         <summary className="cursor-pointer font-semibold text-teal-900">
                           Logo, colours and font · Optional
                         </summary>
                         <div className="mt-5 space-y-4">
-                          <LogoUploadField
-                            draftOnly
-                            logoUrl={f.logoUrl}
-                            colorsLocked={
-                              !!d.sources.primary || !!d.sources.secondary
-                            }
-                            onLogoChange={(v) => edit("logoUrl", v)}
-                            onColorsFromLogo={(c) => {
-                              edit("primary", c.primary);
-                              edit("secondary", c.secondary);
+                          <BrandReview
+                            key={f.website}
+                            website={f.website}
+                            logo={f.logoUrl}
+                            auto={!!f.website && !f.logoUrl}
+                            onConfirm={(url, colour) => {
+                              edit("logoUrl", url);
+                              if (colour) edit("primary", colour);
                             }}
                           />
                           <div className="grid grid-cols-2 gap-4">
                             {(["primary", "secondary"] as const).map((k) => (
                               <label key={k} className="text-sm">
-                                {labels[k]}
+                                {labels[k]}{" "}
+                                <span className="font-mono text-xs text-slate-600">
+                                  {f[k].toUpperCase()}
+                                </span>
                                 <input
                                   type="color"
                                   className="mt-1 block h-10 w-full"

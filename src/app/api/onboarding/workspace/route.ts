@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { requireSession } from "@/lib/auth";
+import { readStoredDraft } from "@/lib/services/onboarding/workspace";
+import { AuthError, requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { jsonOk, jsonError, handleApiError } from "@/lib/api";
 import { BRAND_TONES, INDUSTRIES } from "@/lib/utils";
@@ -48,16 +49,32 @@ export async function GET() {
           where: { id: workspace.creativeId, userId },
         })
       : null;
+    const stored = readStoredDraft(workspace?.draft);
+    if (stored.invalidDraft)
+      console.warn("[onboarding] Invalid stored draft format");
     return jsonOk({
       business,
-      draft: workspace?.draft ? JSON.parse(workspace.draft) : null,
+      ...stored,
       confirmed: !!workspace?.confirmedAt,
       ad,
       removed: !!workspace?.creativeId && !ad,
       reply: workspace?.reply,
     });
   } catch (e) {
-    return handleApiError(e);
+    if (e instanceof AuthError) return handleApiError(e);
+    const code =
+      e instanceof Error &&
+      "code" in e &&
+      typeof e.code === "string" &&
+      /^P\d{4}$/.test(e.code)
+        ? e.code
+        : undefined;
+    console.error("[onboarding] Workspace read failed", {
+      error: e instanceof Error ? e.name : "Unknown",
+      code,
+      workspaceModelLoaded: Boolean(prisma.onboardingWorkspace),
+    });
+    return jsonError("Profile service unavailable", code ? 503 : 500);
   }
 }
 
@@ -78,8 +95,7 @@ async function analyse(draft: Draft) {
     );
   if (home) {
     values.businessName = home.title.split(/ [|–-] /)[0];
-    if (home.logo && home.logo.length <= 1000) values.logoUrl = home.logo;
-    if (home.colour) values.primary = home.colour;
+
     for (const k of fields) if (values[k]) sources[k] = home.url;
   }
   const content =
@@ -161,9 +177,10 @@ export async function POST(req: Request) {
           update: {},
         });
         const saved = await prisma.onboardingWorkspace.updateMany({
-          where: {userId,confirmedAt:null},data:{draft},
+          where: { userId, confirmedAt: null },
+          data: { draft },
         });
-        if (!saved.count) return jsonError("Profile already confirmed.",409);
+        if (!saved.count) return jsonError("Profile already confirmed.", 409);
         return jsonOk({ saved: true });
       }
       const f = data.draft.form;
