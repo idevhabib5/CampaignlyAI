@@ -55,6 +55,11 @@ export function getWhatsAppInboxUserEmail() {
 }
 
 export async function resolvePlatformInboxUserId(): Promise<string | null> {
+  const viva = await prisma.user.findUnique({
+    where: { id: "campaignly-viva-owner-v1" },
+    select: { id: true },
+  });
+  if (viva) return viva.id;
   const email = getWhatsAppInboxUserEmail();
   const byEmail = await prisma.user.findUnique({ where: { email } });
   if (byEmail) return byEmail.id;

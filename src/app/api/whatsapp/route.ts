@@ -20,10 +20,13 @@ import {
   takeoverConversation,
 } from "@/lib/services/whatsapp";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const session = await requireSession();
 
+    if (new URL(req.url).searchParams.get("refresh") === "1") {
+      return jsonOk({ conversations: await listConversationsForUser(session.id) });
+    }
     // Shared Cloud number: keep platform inbox connected so anyone can message in.
     await ensurePlatformWhatsAppInbox();
     // Attach this logged-in user to the same number for inbox/send UI.
@@ -45,7 +48,7 @@ export async function GET() {
       conversations,
       connection,
       heldJobs,
-      platformNumber: getConfiguredDisplayNumber(),
+      platformNumber: connection.displayNumber || getConfiguredDisplayNumber(),
     });
   } catch (error) {
     return handleApiError(error);
@@ -224,6 +227,9 @@ export async function POST(req: Request) {
     }
 
     // simulate_reply / simulate_inbound — demo inbound + score + AI
+    if (!(await getConnectionSnapshot(session.id)).mockMode) {
+      return jsonError("Use your phone to send a message to the live inbox.", 400);
+    }
     const inbound = data.content?.trim() || pick(DEMO_INBOUND_SAMPLES);
     const result = await handleInboundScored({
       userId: session.id,

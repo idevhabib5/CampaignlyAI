@@ -86,6 +86,7 @@ type Connection = {
   displayNumber: string | null;
   templatesReady: boolean;
   mockMode: boolean;
+  liveCloud: boolean;
 };
 
 type LastScored = {
@@ -196,6 +197,37 @@ export default function WhatsAppPage() {
   }, [opsOpen, threadMenuOpen, messageMenuId]);
 
   const active = conversations.find((c) => c.id === activeId) || null;
+
+  useEffect(() => {
+    if (busy || loading || startingChat || !connection?.liveCloud) return;
+    const controller = new AbortController();
+    let pending = false;
+    async function refresh() {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const res = await fetch("/api/whatsapp?refresh=1", {
+          cache: "no-store", signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const { conversations: rows } = await res.json();
+        if (!Array.isArray(rows) || controller.signal.aborted) return;
+        setConversations(rows);
+        setActiveId(id => id ?? rows[0]?.id ?? null);
+      } catch {
+        // Retain the visible thread through a transient network error.
+      } finally {
+        pending = false;
+      }
+    }
+    const timer = window.setInterval(refresh, 4000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [busy, loading, startingChat, connection?.liveCloud]);
 
   const filtered = useMemo(() => {
     const q = inboxQuery.trim().toLowerCase();
@@ -407,7 +439,7 @@ export default function WhatsAppPage() {
             <div className="hidden min-w-0 flex-wrap items-center justify-end gap-2 text-xs sm:flex">
               <StatusBadge status={connection?.status || "DISCONNECTED"} />
               <span className="font-semibold text-white">{cloudNumber}</span>
-              <span className="truncate text-white/75">— inbound messages appear here</span>
+              <span className="truncate text-white/75">{connection?.liveCloud ? "WhatsApp Cloud API" : "Demo mode"}</span>
             </div>
             <div className="relative shrink-0" ref={opsRef}>
               <button
@@ -459,7 +491,7 @@ export default function WhatsAppPage() {
                     <RefreshCw className="h-4 w-4 text-[var(--brand)]" />
                     Run follow-up jobs
                   </button>
-                  <button
+                  {connection?.mockMode && <button
                     type="button"
                     className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-teal-50"
                     disabled={busy || !active || active.status === "CLOSED" || !connection?.connected}
@@ -467,7 +499,7 @@ export default function WhatsAppPage() {
                   >
                     <MessageSquarePlus className="h-4 w-4 text-[var(--brand)]" />
                     Simulate lead reply
-                  </button>
+                  </button>}
                 </div>
               )}
             </div>
@@ -479,7 +511,7 @@ export default function WhatsAppPage() {
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-teal-800/20 bg-[var(--brand)] px-3 pb-2 text-xs text-white sm:hidden">
           <StatusBadge status={connection?.status || "DISCONNECTED"} />
           <span className="font-semibold">{cloudNumber}</span>
-          <span className="text-white/75">— inbound messages appear here</span>
+          <span className="text-white/75">{connection?.liveCloud ? "WhatsApp Cloud API" : "Demo mode"}</span>
         </div>
 
         {notice && (
@@ -739,7 +771,7 @@ export default function WhatsAppPage() {
 
                   <div className="shrink-0 border-t border-[var(--line)] bg-[#f0f5f4]">
                     <div className="flex flex-wrap gap-1.5 px-3 pt-2">
-                      {INTENT_PRESETS.map((p) => (
+                      {connection?.mockMode && INTENT_PRESETS.map((p) => (
                         <button
                           key={p.label}
                           type="button"

@@ -8,8 +8,8 @@ import { MarketingNav } from "@/components/marketing-shell";
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [email, setEmail] = useState("owner@fitstudio.demo");
-  const [password, setPassword] = useState("demopassword1234");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
@@ -34,8 +34,7 @@ function LoginForm() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Login failed");
-      router.push(data.redirectTo || "/dashboard");
-      router.refresh();
+      window.location.replace(data.redirectTo || "/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {
@@ -126,11 +125,6 @@ function LoginForm() {
           <p className="text-center text-[11px] text-slate-500">
             Uses your Google account · creates a workspace on first sign-in
           </p>
-          <div className="rounded-lg bg-teal-50 p-3 text-xs text-teal-900">
-            <div className="font-semibold">Demo accounts</div>
-            <div>owner@fitstudio.demo / demopassword1234</div>
-            <div>admin@campaignly.ai / demopassword1234</div>
-          </div>
         </form>
         <p className="mt-4 text-center text-sm text-slate-600">
           No account?{" "}

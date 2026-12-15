@@ -25,18 +25,12 @@ test("shouldDeferMissingUser rejects future clocks as non-deferred", () => {
 });
 
 test("sessionCookieSecure is true on Vercel", () => {
-  const prevVercel = process.env.VERCEL;
-  const prevNode = process.env.NODE_ENV;
-  const prevCookie = process.env.COOKIE_SECURE;
-  process.env.VERCEL = "1";
-  process.env.NODE_ENV = "development";
+  const previous = process.env;
+  process.env = { ...previous, VERCEL: "1", NODE_ENV: "development" };
   delete process.env.COOKIE_SECURE;
   try {
     assert.equal(sessionCookieSecure(), true);
   } finally {
-    process.env.VERCEL = prevVercel;
-    process.env.NODE_ENV = prevNode;
-    if (prevCookie === undefined) delete process.env.COOKIE_SECURE;
-    else process.env.COOKIE_SECURE = prevCookie;
+    process.env = previous;
   }
 });
