@@ -26,6 +26,7 @@ import {
 } from "@/lib/services/onboarding/profile";
 import { validateOnboardingFields } from "@/lib/services/onboarding/validation";
 import { workspaceSchema } from "@/lib/services/onboarding/workspace";
+import { fetchAuthed } from "@/lib/auth-fetch";
 import { request, Results, type Workspace } from "./results";
 
 const methods = [
@@ -92,19 +93,18 @@ export default function Onboarding() {
     let active = true;
     async function load() {
       try {
-        const response = await fetch("/api/onboarding/workspace", {
-          cache: "no-store",
+        const response = await fetchAuthed("/api/onboarding/workspace", {
           signal: controller.signal,
+          onUnauthorized: () => {
+            if (active) window.location.replace("/login");
+          },
         });
         if (!active) return;
-        if (response.status === 401) {
-          window.location.replace("/login");
-          return;
-        }
+        if (response.status === 401) return;
         if (!response.ok) {
           setError(
             response.status === 503
-              ? "The profile database is temporarily unavailable."
+              ? "Your workspace is still preparing. Tap retry in a moment."
               : "The profile service could not load your information.",
           );
           return;

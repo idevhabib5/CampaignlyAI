@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { z } from "zod";
 import type { workspaceSchema } from "@/lib/services/onboarding/workspace";
+import { fetchAuthed } from "@/lib/auth-fetch";
 
 type Payload = z.infer<typeof workspaceSchema>;
 export type Workspace = Pick<Payload, "confirmed"> &
@@ -20,7 +21,7 @@ export async function request(
   endpoint = "/api/onboarding/workspace",
   method = "POST",
 ) {
-  const res = await fetch(
+  const res = await fetchAuthed(
     endpoint,
     body
       ? {
@@ -29,18 +30,19 @@ export async function request(
           headers: { "Content-Type": "application/json" },
           signal: AbortSignal.timeout(45000),
         }
-      : { cache: "no-store" },
+      : {},
   );
   if (res.status === 401) {
-    location.assign("/login");
     throw Error("Please sign in to continue.");
   }
   const data = await res.json();
   if (!res.ok)
     throw Error(
-      res.status >= 500
-        ? "This service is unavailable. Please try again."
-        : data.error || "Please check your details.",
+      res.status === 503
+        ? "Your workspace is still preparing. Please try again."
+        : res.status >= 500
+          ? "This service is unavailable. Please try again."
+          : data.error || "Please check your details.",
     );
   return data;
 }

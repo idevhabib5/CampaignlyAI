@@ -54,7 +54,7 @@ const replies = [
 ];
 const delays: Partial<Record<Phase, number>> = {
   price: 1800,
-  choose: 8000,
+  choose: 4000,
   follow: 2600,
   times: 1700,
   beginner: 1800,
@@ -64,7 +64,8 @@ const delays: Partial<Record<Phase, number>> = {
   suggest: 2800,
   confirm: 1400,
   ready: 4400,
-  done: 6000,
+  manual: 15000,
+  done: 3000,
 };
 function append(
   state: State,
@@ -115,11 +116,12 @@ type Action =
   | { type: "confirm" };
 function reducer(state: State, action: Action): State {
   if (action.type === "reset") return start();
-  if (state.phase === "done")
-    return action.type === "next" && !state.interactive ? start() : state;
+  if (action.type === "next" && action.phase !== state.phase) return state;
+  if (state.phase === "done") return action.type === "next" ? start() : state;
   if (action.type === "owner")
     return { ...state, phase: "manual", interactive: true };
   if (state.phase === "manual") {
+    if (action.type === "next") return start();
     if (action.type === "send" && action.text.trim())
       return append(state, "manual", "Owner", action.text.trim());
     if (action.type === "confirm")
@@ -128,7 +130,7 @@ function reducer(state: State, action: Action): State {
   }
   if (action.type === "pick")
     return inbound({ ...state, interactive: true }, action.q);
-  if (action.type !== "next" || action.phase !== state.phase) return state;
+  if (action.type !== "next") return state;
   switch (state.phase) {
     case "price":
       return append(
@@ -203,7 +205,8 @@ export default function WhatsAppDemo() {
           : [];
   const waiting = options.length > 0;
   const typing = !manual && !done && !ready && !waiting;
-  const canAdvance = !manual && !done;
+  const [activity, setActivity] = useState(0);
+  const noteActivity = () => setActivity((n) => n + 1);
   const advance = () => dispatch({ type: "next", phase });
   useEffect(() => {
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -224,22 +227,23 @@ export default function WhatsAppDemo() {
       document.removeEventListener("visibilitychange", sync);
     };
   }, []);
-  const remaining = useRef({ state, ms: 0 });
+  const remaining = useRef({ state, activity, ms: 0 });
   useEffect(() => {
-    const delay = delays[phase];
-    if (
-      !delay ||
-      paused ||
-      !visible ||
-      reduced ||
-      (interactive && (done || waiting || ready))
-    )
+    const delay = interactive && (waiting || ready) ? 5000 : delays[phase];
+    if (!delay || paused || !visible || reduced || (manual && draft.length > 0))
       return;
-    if (remaining.current.state !== state || !remaining.current.ms)
-      remaining.current = { state, ms: delay };
-    const timer = remaining.current,
-      begin = performance.now();
-    const id = setTimeout(() => dispatch({ type: "next", phase }), timer.ms);
+    if (
+      remaining.current.state !== state ||
+      remaining.current.activity !== activity ||
+      !remaining.current.ms
+    )
+      remaining.current = { state, activity, ms: delay };
+    const timer = remaining.current;
+    const begin = performance.now();
+    const id = setTimeout(() => {
+      if (manual && input.current?.value) return;
+      dispatch({ type: "next", phase });
+    }, timer.ms);
     return () => {
       clearTimeout(id);
       timer.ms = Math.max(1, timer.ms - (performance.now() - begin));
@@ -251,9 +255,11 @@ export default function WhatsAppDemo() {
     paused,
     reduced,
     interactive,
-    done,
     waiting,
     ready,
+    manual,
+    draft,
+    activity,
   ]);
   useEffect(() => {
     const el = log.current!;
@@ -268,6 +274,10 @@ export default function WhatsAppDemo() {
   return (
     <div
       className={s.frame}
+      data-complete={done}
+      data-running={visible && !paused && !reduced}
+      onPointerDown={manual ? noteActivity : undefined}
+      onKeyDown={manual ? noteActivity : undefined}
       ref={root}
       role="group"
       aria-label="Interactive WhatsApp demo"
@@ -285,7 +295,7 @@ export default function WhatsAppDemo() {
           </small>
         </div>
         <span className={s.demo}>Demo</span>
-        {!reduced && canAdvance && (
+        {!reduced && (
           <button
             type="button"
             aria-label={paused ? "Resume demo" : "Pause demo"}
@@ -386,7 +396,10 @@ export default function WhatsAppDemo() {
                 maxLength={300}
                 placeholder="Write a demo reply…"
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => {
+                  noteActivity();
+                  setDraft(e.target.value);
+                }}
               />
               <button
                 aria-label="Send demo reply"
@@ -399,10 +412,14 @@ export default function WhatsAppDemo() {
             <button
               type="button"
               className={s.main}
+              disabled={draft.length > 0}
               onClick={() => dispatch({ type: "confirm" })}
             >
               Confirm 6 pm booking
             </button>
+            {draft.length > 0 && (
+              <small>Send or clear your reply before confirming.</small>
+            )}
           </form>
         ) : (
           <>
@@ -420,7 +437,6 @@ export default function WhatsAppDemo() {
                       type="button"
                       key={q}
                       onClick={() => {
-                        setPaused(false);
                         dispatch({ type: "pick", q });
                       }}
                     >

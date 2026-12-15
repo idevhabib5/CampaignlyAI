@@ -13,6 +13,33 @@ const COOKIE_NAME = SESSION_COOKIE_NAME;
 export const SESSION_IDLE_MS = 12 * 60 * 60 * 1000;
 export const SESSION_ABSOLUTE_SECONDS = 60 * 60 * 24 * 7;
 const SESSION_TOUCH_THROTTLE_MS = 5 * 60 * 1000;
+/** Recently issued JWTs may outpace ephemeral serverless DB replicas briefly. */
+export const SESSION_PROVISION_GRACE_MS = 2 * 60 * 1000;
+
+/** True when a valid JWT is too new to treat a missing DB user as a hard logout. */
+export function shouldDeferMissingUser(issuedAtSec: number, nowMs = Date.now()) {
+  const ageMs = nowMs - issuedAtSec * 1000;
+  return ageMs >= 0 && ageMs < SESSION_PROVISION_GRACE_MS;
+}
+
+/** Secure cookies on HTTPS deploys (Vercel may present http internally). */
+export function sessionCookieSecure() {
+  return (
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.VERCEL) ||
+    process.env.COOKIE_SECURE === "true"
+  );
+}
+
+export function sessionCookieOptions(overrides?: { maxAge?: number }) {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: sessionCookieSecure(),
+    path: "/",
+    maxAge: overrides?.maxAge ?? SESSION_ABSOLUTE_SECONDS,
+  };
+}
 
 function getSecret() {
   const secret = process.env.JWT_SECRET || "campaignly-poc-dev-secret";
@@ -90,19 +117,13 @@ export async function verifySessionToken(token: string): Promise<SessionUser | n
 /** Only call from Route Handlers / Server Actions. */
 export async function setSessionCookie(token: string) {
   const cookieStore = await cookies();
-  cookieStore.set(COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_ABSOLUTE_SECONDS,
-  });
+  cookieStore.set(COOKIE_NAME, token, sessionCookieOptions());
 }
 
 /** Only call from Route Handlers / Server Actions. */
 export async function clearSessionCookie() {
   const cookieStore = await cookies();
-  cookieStore.delete(COOKIE_NAME);
+  cookieStore.set(COOKIE_NAME, "", sessionCookieOptions({ maxAge: 0 }));
 }
 
 /**
@@ -143,6 +164,12 @@ export async function requireSession() {
     select: { id: true },
   });
   if (!user) {
+    const issuedAt = session.iat ?? session.lastActivity ?? 0;
+    // Fresh Google/email sign-in on Vercel can hit a different SQLite /tmp replica
+    // before the row is visible. Keep the cookie and ask the client to retry.
+    if (shouldDeferMissingUser(issuedAt)) {
+      throw new AuthError("Your workspace is still preparing. Please try again.", 503);
+    }
     try {
       await clearSessionCookie();
     } catch {

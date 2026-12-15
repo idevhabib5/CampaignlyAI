@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 import { NextResponse } from "next/server";
+import { sessionCookieOptions } from "@/lib/auth";
 import {
   OAUTH_REDIRECT_COOKIE,
   OAUTH_STATE_COOKIE,
@@ -9,7 +10,6 @@ import {
   createOAuthState,
   getAppBaseUrl,
   isGoogleOAuthConfigured,
-  isHttpsRequest,
   resolveGoogleRedirectUri,
   resolveRequestOrigin,
 } from "@/lib/services/google-oauth";
@@ -33,16 +33,9 @@ export async function GET(req: Request) {
   const state = createOAuthState();
   const redirectUri = resolveGoogleRedirectUri(req);
   const url = buildGoogleAuthorizeUrl(state, redirectUri);
-  const secure = isHttpsRequest(req);
 
   const res = NextResponse.redirect(url);
-  const cookieBase = {
-    httpOnly: true,
-    sameSite: "lax" as const,
-    secure,
-    path: "/",
-    maxAge: OAUTH_COOKIE_MAX_AGE,
-  };
+  const cookieBase = sessionCookieOptions({ maxAge: OAUTH_COOKIE_MAX_AGE });
   res.cookies.set(OAUTH_STATE_COOKIE, state, cookieBase);
   res.cookies.set(OAUTH_REDIRECT_COOKIE, redirectUri, cookieBase);
   return res;

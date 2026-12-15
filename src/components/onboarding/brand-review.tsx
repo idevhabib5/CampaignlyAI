@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import { Check, LoaderCircle } from "lucide-react";
+import { fetchAuthed } from "@/lib/auth-fetch";
 
 type Suggestion = { logoUrl: string; brandColors: { primary: string } | null };
 
@@ -49,15 +50,15 @@ export function BrandReview({
         form.append("draftOnly", "1");
         options = { body: form };
       }
-      const response = await fetch("/api/onboarding/logo", {
+      const response = await fetchAuthed("/api/onboarding/logo", {
         method: "POST",
         ...options,
         signal: controller.signal,
+        onUnauthorized: () => {
+          if (!controller.signal.aborted) window.location.replace("/login");
+        },
       });
-      if (response.status === 401) {
-        window.location.replace("/login");
-        return;
-      }
+      if (response.status === 401) return;
       const result = await response.json();
       if (!response.ok || !result.logoUrl) throw Error();
       if (!controller.signal.aborted) setPending(result);

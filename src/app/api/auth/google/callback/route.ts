@@ -5,10 +5,10 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
-  SESSION_ABSOLUTE_SECONDS,
   SESSION_COOKIE_NAME,
   createSessionToken,
   hashPassword,
+  sessionCookieOptions,
 } from "@/lib/auth";
 import {
   OAUTH_REDIRECT_COOKIE,
@@ -17,7 +17,6 @@ import {
   fetchGoogleProfile,
   getAppBaseUrl,
   isGoogleOAuthConfigured,
-  isHttpsRequest,
   oauthStateMatches,
   randomPasswordSeed,
   resolveRequestOrigin,
@@ -27,22 +26,18 @@ function redirectWithError(base: string, message: string) {
   return NextResponse.redirect(`${base}/login?error=${encodeURIComponent(message)}`);
 }
 
-function clearOAuthCookies(res: NextResponse, secure: boolean) {
-  const clear = {
-    httpOnly: true,
-    sameSite: "lax" as const,
-    secure,
-    path: "/",
-    maxAge: 0,
-  };
+function clearOAuthCookies(res: NextResponse) {
+  const clear = sessionCookieOptions({ maxAge: 0 });
   res.cookies.set(OAUTH_STATE_COOKIE, "", clear);
   res.cookies.set(OAUTH_REDIRECT_COOKIE, "", clear);
 }
 
 /** Google OAuth callback — exchange code, upsert user, set session cookie. */
 export async function GET(req: Request) {
-  const base = resolveRequestOrigin(req) || getAppBaseUrl();
-  const secure = isHttpsRequest(req);
+  const requestOrigin = resolveRequestOrigin(req);
+  const configured = getAppBaseUrl();
+  // Stay on the callback host so the session cookie is sent on the next page.
+  const base = requestOrigin || configured;
 
   try {
     if (!isGoogleOAuthConfigured()) {
@@ -67,7 +62,7 @@ export async function GET(req: Request) {
 
     if (!oauthStateMatches(stateCookie, state)) {
       const res = redirectWithError(base, "Invalid Google sign-in state. Please try again.");
-      clearOAuthCookies(res, secure);
+      clearOAuthCookies(res);
       return res;
     }
 
@@ -90,36 +85,56 @@ export async function GET(req: Request) {
     });
 
     if (!user) {
-      user = await prisma.user.create({
-        data: {
-          email,
-          name,
-          passwordHash: await hashPassword(randomPasswordSeed()),
-          role: "OWNER",
-          subscription: {
-            create: {
-              plan: "TRIAL",
-              status: "TRIALING",
-              trialEndsAt: new Date(Date.now() + 14 * 86400000),
+      user = await prisma.$transaction(async (tx) =>
+        tx.user.create({
+          data: {
+            email,
+            name,
+            passwordHash: await hashPassword(randomPasswordSeed()),
+            role: "OWNER",
+            subscription: {
+              create: {
+                plan: "TRIAL",
+                status: "TRIALING",
+                trialEndsAt: new Date(Date.now() + 14 * 86400000),
+              },
+            },
+            business: {
+              create: {
+                businessName: `${name}'s Business`,
+                industry: "Local Services",
+                onboardingStep: 1,
+                onboardingComplete: false,
+              },
             },
           },
-          business: {
-            create: {
-              businessName: `${name}'s Business`,
-              industry: "Local Services",
-              onboardingStep: 1,
-              onboardingComplete: false,
-            },
+          include: { business: true },
+        }),
+      );
+    } else {
+      if (!user.business) {
+        await prisma.businessProfile.create({
+          data: {
+            userId: user.id,
+            businessName: `${name}'s Business`,
+            industry: "Local Services",
+            onboardingStep: 1,
+            onboardingComplete: false,
           },
-        },
-        include: { business: true },
-      });
-    } else if (profile.name && user.name !== profile.name) {
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: { name: profile.name },
-        include: { business: true },
-      });
+        });
+      }
+      if (profile.name && user.name !== profile.name) {
+        user = await prisma.user.update({
+          where: { id: user.id },
+          data: { name: profile.name },
+          include: { business: true },
+        });
+      } else if (!user.business) {
+        user = await prisma.user.findUniqueOrThrow({
+          where: { id: user.id },
+          include: { business: true },
+        });
+      }
     }
 
     const token = await createSessionToken({
@@ -136,20 +151,15 @@ export async function GET(req: Request) {
           ? "/dashboard"
           : "/onboarding";
 
-    const res = NextResponse.redirect(`${base}${redirectTo}`);
-    res.cookies.set(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure,
-      path: "/",
-      maxAge: SESSION_ABSOLUTE_SECONDS,
-    });
-    clearOAuthCookies(res, secure);
+    // Relative redirect keeps the browser on the same host that received Set-Cookie.
+    const res = NextResponse.redirect(new URL(redirectTo, `${base}/`));
+    res.cookies.set(SESSION_COOKIE_NAME, token, sessionCookieOptions());
+    clearOAuthCookies(res);
     return res;
   } catch (err) {
     const message = err instanceof Error ? err.message : "Google sign-in failed";
     const res = redirectWithError(base, message);
-    clearOAuthCookies(res, secure);
+    clearOAuthCookies(res);
     return res;
   }
 }

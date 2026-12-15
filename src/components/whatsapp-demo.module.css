@@ -367,3 +367,24 @@
     transition: none !important;
   }
 }
+
+.main:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .frame[data-complete="true"] .log,
+  .frame[data-complete="true"] .controls {
+    animation: closeChat 0.3s ease-in 2.7s forwards;
+  }
+  .frame[data-running="false"] .log,
+  .frame[data-running="false"] .controls,
+  .frame[data-running="false"] .typing i {
+    animation-play-state: paused;
+  }
+}
+@keyframes closeChat {
+  to {
+    opacity: 0.25;
+  }
+}

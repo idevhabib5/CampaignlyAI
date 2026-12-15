@@ -45,8 +45,21 @@ export function resolveRequestOrigin(req: Request): string {
   const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
   const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   if (forwardedHost) {
-    const proto = forwardedProto || "https";
+    // Vercel edge/node often omits proto on internal hops — default to https there.
+    const proto =
+      forwardedProto ||
+      (process.env.VERCEL || process.env.NODE_ENV === "production" ? "https" : "http");
     return `${proto}://${forwardedHost}`.replace(/\/$/, "");
+  }
+  if (process.env.VERCEL) {
+    try {
+      const host = new URL(req.url).host;
+      if (host && !host.startsWith("127.") && host !== "localhost") {
+        return `https://${host}`;
+      }
+    } catch {
+      /* fall through */
+    }
   }
   return new URL(req.url).origin;
 }
