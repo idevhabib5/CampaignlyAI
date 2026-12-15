@@ -111,7 +111,7 @@ export function scoreInboundMessage(
       }),
       explanation: classified.explanation,
       scoringBreakdown: {
-        base: 0,
+        base: previousScore,
         intentContribution: 0,
         sentimentContribution: 0,
         signalContribution: 0,
@@ -125,12 +125,18 @@ export function scoreInboundMessage(
   const rawSignal = classified.behavioralSignals.reduce((sum, s) => sum + s.weight, 0);
   const signalContribution = Math.round(rawSignal * 0.35);
 
+  // Real cumulative intent score: previous + weighted intent/sentiment/signals.
   let delta = intentContribution + sentimentContribution + signalContribution;
   if (classified.intent === "rejection") {
     delta = Math.min(delta, -25);
   }
   if (classified.intent === "purchase_ready" && classified.sentiment === "positive") {
     delta = Math.max(delta, 22);
+  }
+  // Ongoing threads: small engagement bump so scores move with real replies.
+  const prior = options?.priorMessageCount ?? 1;
+  if (prior >= 3 && classified.intent !== "rejection" && classified.intent !== "unknown") {
+    delta += 2;
   }
 
   delta = Math.max(-40, Math.min(35, delta));
@@ -163,7 +169,7 @@ export function scoreInboundMessage(
           ? "NURTURING"
           : "CONTACTED";
 
-  const explanation = `${classified.explanation} Score ${previousScore}→${leadScore} (Δ${delta >= 0 ? "+" : ""}${delta}). Ready=${readyForConversion} (threshold ${READY_THRESHOLD}).`;
+  const explanation = `${classified.explanation} Score ${previousScore}→${leadScore} (Δ${delta >= 0 ? "+" : ""}${delta}: intent ${intentContribution >= 0 ? "+" : ""}${intentContribution}, sentiment ${sentimentContribution >= 0 ? "+" : ""}${sentimentContribution}, signals ${signalContribution >= 0 ? "+" : ""}${signalContribution}). Ready=${readyForConversion} (threshold ${READY_THRESHOLD}).`;
 
   return {
     intent: classified.intent,
@@ -185,7 +191,7 @@ export function scoreInboundMessage(
     }),
     explanation,
     scoringBreakdown: {
-      base: 0,
+      base: previousScore,
       intentContribution,
       sentimentContribution,
       signalContribution,

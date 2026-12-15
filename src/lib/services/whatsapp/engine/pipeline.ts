@@ -28,6 +28,7 @@ export async function groundedReply(params: {
   location?: string | null;
   brandTone?: string | null;
   fallback: string;
+  ongoingConversation?: boolean;
 }): Promise<{ content: string; source: "gemini" | "groq" | "mock"; model?: string }> {
   return generateGroundedWhatsAppReply(params);
 }
@@ -112,18 +113,30 @@ export async function persistOutboundMessage(params: {
 }) {
   const templateName = getFollowupTemplateName();
   let send;
+  let storedContent = params.content;
   if (params.useTemplate) {
-    if (!templateName && isLiveWhatsAppCloudEnabled()) {
-      throw new Error("template_not_configured");
+    // Never fall back to Meta's sample hello_world — that greets every time.
+    // Outside the 24h window we only send an approved follow-up template.
+    if (!templateName) {
+      if (isLiveWhatsAppCloudEnabled()) {
+        throw new Error("template_not_configured");
+      }
+      // Mock mode: store the real reply body (no hello_world Graph call).
+      send = await sendCloudText({
+        toPhone: params.toPhone,
+        body: params.content,
+        phoneNumberId: params.phoneNumberId || undefined,
+      });
+    } else {
+      send = await sendCloudTemplate({
+        toPhone: params.toPhone,
+        templateName,
+        languageCode: getFollowupTemplateLanguage(),
+        bodyParams: [params.content.slice(0, 120)],
+        phoneNumberId: params.phoneNumberId || undefined,
+      });
+      storedContent = `[template:${templateName}] ${params.content}`;
     }
-    const name = templateName || "hello_world";
-    send = await sendCloudTemplate({
-      toPhone: params.toPhone,
-      templateName: name,
-      languageCode: getFollowupTemplateLanguage(),
-      bodyParams: name === "hello_world" ? undefined : [params.content.slice(0, 120)],
-      phoneNumberId: params.phoneNumberId || undefined,
-    });
   } else {
     send = await sendCloudText({
       toPhone: params.toPhone,
@@ -141,10 +154,7 @@ export async function persistOutboundMessage(params: {
       conversationId: params.conversationId,
       direction: "outbound",
       sender: params.sender,
-      content:
-        params.useTemplate && templateName
-          ? `[template:${templateName}] ${params.content}`
-          : params.content,
+      content: storedContent,
       providerMessageId: send.providerMessageId,
       deliveryStatus: send.deliveryStatus,
     },
@@ -234,8 +244,21 @@ export async function processInboundForConversation(params: {
     },
   });
 
+  // Customer inbound opens the 24h free-form window — do this before reply
+  // so we never send a template/hello on an already-open chat.
+  const windowExpiresAt = new Date(Date.now() + SERVICE_WINDOW_MS);
+  await prisma.whatsAppConversation.update({
+    where: { id: conversation.id },
+    data: {
+      serviceWindowExpiresAt: windowExpiresAt,
+      lastMessageAt: new Date(),
+    },
+  });
+
+  const priorMessageCount = conversation.messages.length + 1;
+  const ongoingConversation = conversation.messages.length > 0;
   const scored = scoreInboundMessage(params.inboundText, conversation.leadScore, {
-    priorMessageCount: conversation.messages.length + 1,
+    priorMessageCount,
     leadStatus: conversation.lead.status,
     doNotContact: conversation.lead.doNotContact,
   });
@@ -253,6 +276,7 @@ export async function processInboundForConversation(params: {
       location: business?.location,
       brandTone: business?.brandTone,
       fallback: scored.content,
+      ongoingConversation,
     });
     aiContent = grounded.content;
 
@@ -266,38 +290,8 @@ export async function processInboundForConversation(params: {
     });
 
     if (conversation.status === "AI_ACTIVE" && gate.ok) {
-      // Inside window for free-form; gate.useTemplate false when window open
-      if (gate.useTemplate) {
-        // Should not free-form outside window — hold or template
-        try {
-          await persistOutboundMessage({
-            conversationId: conversation.id,
-            sender: "AI",
-            content: aiContent,
-            toPhone: conversation.lead.phone || params.senderPhone || "",
-            useTemplate: true,
-            phoneNumberId: connection?.phoneNumberId,
-          });
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : "template_send_failed";
-          await enqueueNurtureJob({
-            userId: params.userId,
-            leadId: conversation.leadId,
-            conversationId: conversation.id,
-            delayHours: 1,
-            eventSuffix: "template_hold",
-          });
-          await prisma.whatsAppMessage.create({
-            data: {
-              conversationId: conversation.id,
-              direction: "outbound",
-              sender: "SYSTEM",
-              content: `Held AI reply (${reason}): ${aiContent}`,
-              deliveryStatus: "failed",
-            },
-          });
-        }
-      } else {
+      // Window is open after inbound → free-form text, never template/hello.
+      try {
         await persistOutboundMessage({
           conversationId: conversation.id,
           sender: "AI",
@@ -305,6 +299,17 @@ export async function processInboundForConversation(params: {
           toPhone: conversation.lead.phone || params.senderPhone || "",
           useTemplate: false,
           phoneNumberId: connection?.phoneNumberId,
+        });
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "send_failed";
+        await prisma.whatsAppMessage.create({
+          data: {
+            conversationId: conversation.id,
+            direction: "outbound",
+            sender: "SYSTEM",
+            content: `Held AI reply (${reason}): ${aiContent}`,
+            deliveryStatus: "failed",
+          },
         });
       }
     } else if (conversation.status === "AI_ACTIVE" && !gate.ok) {
@@ -369,7 +374,7 @@ export async function processInboundForConversation(params: {
       escalateToOwner: scored.escalateToOwner,
       followUpDelayHours: scored.followUpDelayHours,
       lastMessageAt: new Date(),
-      serviceWindowExpiresAt: new Date(Date.now() + SERVICE_WINDOW_MS),
+      serviceWindowExpiresAt: windowExpiresAt,
       ...(isOptOut ? { status: "CLOSED", optOutAt: new Date() } : {}),
     },
     include: { lead: true, messages: { orderBy: { createdAt: "asc" } } },
@@ -501,8 +506,12 @@ export async function runNurtureTick(userId: string) {
 
     const connection = await prisma.whatsAppConnection.findUnique({ where: { userId } });
     const first = job.lead.name.split(" ")[0] || "there";
-    const followUp =
-      job.conversation.leadScore >= 60
+    // Open chats: no greeting spam. Outside window: approved template body only.
+    const followUp = gate.windowOpen
+      ? job.conversation.leadScore >= 60
+        ? `Just checking in — still interested in booking? I can hold a spot for you.`
+        : `Wanted to follow up on your enquiry. Happy to answer any questions.`
+      : job.conversation.leadScore >= 60
         ? `Hi ${first}, just checking in — still interested in booking? I can hold a spot for you.`
         : `Hi ${first}, wanted to follow up on your enquiry. Happy to answer any questions.`;
 
@@ -521,9 +530,7 @@ export async function runNurtureTick(userId: string) {
         data: {
           lastMessageAt: new Date(),
           followUpDelayHours: job.conversation.leadScore >= 60 ? 4 : 24,
-          ...(gate.windowOpen
-            ? {}
-            : { serviceWindowExpiresAt: new Date(Date.now() + SERVICE_WINDOW_MS) }),
+          // Template sends do not open the customer-care window — only inbound does.
         },
       });
 
@@ -622,8 +629,11 @@ async function processLegacyFollowups(userId: string) {
 
     const connection = await prisma.whatsAppConnection.findUnique({ where: { userId } });
     const first = conversation.lead.name.split(" ")[0] || "there";
-    const followUp =
-      conversation.leadScore >= 60
+    const followUp = gate.windowOpen
+      ? conversation.leadScore >= 60
+        ? `Just checking in — still interested in booking? I can hold a spot for you.`
+        : `Wanted to follow up on your enquiry. Happy to answer any questions.`
+      : conversation.leadScore >= 60
         ? `Hi ${first}, just checking in — still interested in booking? I can hold a spot for you.`
         : `Hi ${first}, wanted to follow up on your enquiry. Happy to answer any questions.`;
 

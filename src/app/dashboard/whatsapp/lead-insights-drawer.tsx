@@ -24,10 +24,13 @@ type Props = {
   optIn?: boolean;
   holdReason?: string | null;
   breakdown?: {
+    base?: number;
     intentContribution: number;
     sentimentContribution: number;
     signalContribution: number;
+    previousScore?: number;
   } | null;
+  explanation?: string | null;
   signals: BehavioralSignal[];
 };
 
@@ -49,6 +52,7 @@ export function LeadInsightsDrawer({
   optIn,
   holdReason,
   breakdown,
+  explanation,
   signals,
 }: Props) {
   useEffect(() => {
@@ -90,9 +94,10 @@ export function LeadInsightsDrawer({
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           <div className="rounded-2xl bg-teal-50 p-3">
-            <div className="text-[11px] uppercase text-[var(--brand)]">Lead score</div>
+            <div className="text-[11px] uppercase text-[var(--brand)]">Intent score</div>
             <div className="font-display text-3xl font-semibold text-teal-950">
               {leadScore}
+              <span className="ml-1 font-sans text-sm font-medium text-teal-700/70">/100</span>
               {typeof leadScoreDelta === "number" && (
                 <span className="ml-2 text-sm font-sans font-medium text-teal-700">
                   ({leadScoreDelta >= 0 ? "+" : ""}
@@ -104,6 +109,9 @@ export function LeadInsightsDrawer({
               <div className="mt-2">
                 <StatusBadge status="CONVERSION_READY" />
               </div>
+            )}
+            {explanation && (
+              <p className="mt-2 text-xs leading-relaxed text-teal-800/80">{explanation}</p>
             )}
           </div>
 
@@ -149,17 +157,38 @@ export function LeadInsightsDrawer({
 
           {breakdown && (
             <div className="space-y-1 text-xs text-teal-800/80">
-              <div>
-                Intent contribution:{" "}
-                <span className="font-semibold">{breakdown.intentContribution}</span>
+              <div className="text-[11px] font-semibold uppercase text-teal-700/70">
+                Score calculation
               </div>
               <div>
-                Sentiment contribution:{" "}
-                <span className="font-semibold">{breakdown.sentimentContribution}</span>
+                Previous:{" "}
+                <span className="font-semibold">
+                  {breakdown.previousScore ?? breakdown.base ?? 0}
+                </span>
+              </div>
+              <div>
+                Intent:{" "}
+                <span className="font-semibold">
+                  {breakdown.intentContribution >= 0 ? "+" : ""}
+                  {breakdown.intentContribution}
+                </span>
+              </div>
+              <div>
+                Sentiment:{" "}
+                <span className="font-semibold">
+                  {breakdown.sentimentContribution >= 0 ? "+" : ""}
+                  {breakdown.sentimentContribution}
+                </span>
               </div>
               <div>
                 Behavioral signals:{" "}
-                <span className="font-semibold">{breakdown.signalContribution}</span>
+                <span className="font-semibold">
+                  {breakdown.signalContribution >= 0 ? "+" : ""}
+                  {breakdown.signalContribution}
+                </span>
+              </div>
+              <div>
+                Result: <span className="font-semibold">{leadScore}/100</span>
               </div>
             </div>
           )}

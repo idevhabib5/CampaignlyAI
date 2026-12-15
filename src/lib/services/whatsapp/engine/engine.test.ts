@@ -95,6 +95,29 @@ describe("score + ready threshold (FR-085)", () => {
     assert.ok(scored.explanation.includes("Ready=true"));
   });
 
+  it("computes a real cumulative score with breakdown parts", () => {
+    const first = scoreInboundMessage("What's the price for a starter package?", 0, {
+      priorMessageCount: 1,
+    });
+    assert.equal(first.intent, "pricing");
+    assert.ok(first.leadScore > 0);
+    assert.equal(first.scoringBreakdown.base, 0);
+    assert.ok(first.scoringBreakdown.intentContribution > 0);
+    assert.equal(first.leadScore, clampScore(0 + first.leadScoreDelta));
+
+    const second = scoreInboundMessage(
+      "Yes I'm interested, can I book a call today?",
+      first.leadScore,
+      { priorMessageCount: 3 }
+    );
+    assert.ok(second.leadScore > first.leadScore);
+    assert.equal(second.scoringBreakdown.previousScore, first.leadScore);
+    assert.equal(
+      second.leadScore,
+      clampScore(first.leadScore + second.leadScoreDelta)
+    );
+  });
+
   it("rejection stops follow-ups and is not ready", () => {
     const scored = scoreInboundMessage("Please stop messaging me, not interested.", 80);
     assert.equal(scored.intent, "rejection");

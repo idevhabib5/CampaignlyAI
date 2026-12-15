@@ -233,11 +233,13 @@ export async function POST(req: Request) {
     const inbound = data.content?.trim() || pick(DEMO_INBOUND_SAMPLES);
     const result = await handleInboundScored({
       userId: session.id,
-      conversationId: data.conversationId,
+      conversationId: data.conversationId!,
       inboundText: inbound,
     });
 
+    const conversations = await listConversationsForUser(session.id);
     return jsonOk({
+      conversations,
       conversation: result.conversation,
       scored: result.scored,
       deduped: result.deduped,

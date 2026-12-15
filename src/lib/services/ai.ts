@@ -905,14 +905,21 @@ export async function generateGroundedWhatsAppReply(params: {
   location?: string | null;
   brandTone?: string | null;
   fallback: string;
+  /** True when the thread already has messages — do not greet again. */
+  ongoingConversation?: boolean;
 }): Promise<{ content: string; source: "gemini" | "groq" | "mock"; model?: string }> {
   if (!isLiveOnboardingAiConfigured()) {
     return { content: params.fallback, source: "mock" };
   }
 
+  const greetingRule = params.ongoingConversation
+    ? "This chat is already open. Do NOT greet (no Hi/Hello/Hey). Answer the lead's latest message directly."
+    : "A short friendly greeting is OK only if it helps open the conversation.";
+
   const system = `You are a WhatsApp assistant for ${params.businessName} (${params.industry}).
 Only answer using the business facts below. If unknown, say you will have the team follow up.
 Keep replies under 60 words, conversational, WhatsApp-friendly.
+${greetingRule}
 Return JSON only: {"reply":"..."}.
 Facts:
 - Services: ${params.services || "general offerings"}
@@ -926,8 +933,11 @@ Facts:
       temperature: 0.4,
     });
     const parsed = parseJsonLoose(text);
-    const reply = String(parsed.reply || "").trim();
+    let reply = String(parsed.reply || "").trim();
     if (!reply) return { content: params.fallback, source: "mock" };
+    if (params.ongoingConversation) {
+      reply = reply.replace(/^(hi|hello|hey)[\s,!.\-–—]+/i, "").trim() || reply;
+    }
     return { content: reply, source, model };
   } catch {
     return { content: params.fallback, source: "mock" };

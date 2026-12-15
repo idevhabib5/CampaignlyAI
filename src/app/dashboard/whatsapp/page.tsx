@@ -39,11 +39,13 @@ type ScoringBreakdown = {
   sentimentScore?: number;
   behavioralSignals?: Array<{ id: string; label: string; weight: number }>;
   scoringBreakdown?: {
+    base?: number;
     intentContribution: number;
     sentimentContribution: number;
     signalContribution: number;
     previousScore: number;
   };
+  explanation?: string;
   leadScoreDelta?: number;
   followUpDelayHours?: number;
   escalateToOwner?: boolean;
@@ -102,11 +104,13 @@ type LastScored = {
   followUpDelayHours: number;
   behavioralSignals: Array<{ id: string; label: string; weight: number }>;
   scoringBreakdown: {
+    base?: number;
     intentContribution: number;
     sentimentContribution: number;
     signalContribution: number;
     previousScore: number;
   };
+  explanation?: string;
 };
 
 const INTENT_PRESETS = [
@@ -302,11 +306,18 @@ export default function WhatsAppPage() {
         followUpDelayHours: data.scored.followUpDelayHours,
         behavioralSignals: data.scored.behavioralSignals || [],
         scoringBreakdown: data.scored.scoringBreakdown,
+        explanation: data.scored.explanation,
       });
       if (data.scored.readyForConversion) {
-        setNotice("Lead ready to convert — notification created.");
+        setNotice(
+          `Intent score ${data.scored.leadScore}/100 (Δ${data.scored.leadScoreDelta >= 0 ? "+" : ""}${data.scored.leadScoreDelta}) — ready to convert.`
+        );
       } else if (data.scored.intent === "rejection") {
         setNotice("Lead opted out — conversation closed.");
+      } else {
+        setNotice(
+          `Intent score ${data.scored.leadScore}/100 (Δ${data.scored.leadScoreDelta >= 0 ? "+" : ""}${data.scored.leadScoreDelta}) · ${data.scored.intentLabel}`
+        );
       }
     }
     if (data.eligibility && !data.eligibility.ok) {
@@ -638,7 +649,8 @@ export default function WhatsAppPage() {
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-teal-950">{active.lead.name}</div>
                         <div className="truncate text-[11px] text-teal-700/70">
-                          {active.lead.phone || "No phone"} · score {active.leadScore}
+                          {active.lead.phone || "No phone"} · intent score{" "}
+                          {lastScored?.leadScore ?? active.leadScore}/100
                         </div>
                       </div>
                     </div>
@@ -816,7 +828,9 @@ export default function WhatsAppPage() {
                     onClose={() => setInsightsOpen(false)}
                     leadName={active.lead.name}
                     leadScore={lastScored?.leadScore ?? active.leadScore}
-                    leadScoreDelta={lastScored?.leadScoreDelta}
+                    leadScoreDelta={
+                      lastScored?.leadScoreDelta ?? persistedScoring?.leadScoreDelta ?? null
+                    }
                     intentLabel={(displayIntent || "unknown").toString()}
                     intentConfidence={lastScored?.intentConfidence ?? active.intentConfidence}
                     sentiment={lastScored?.sentiment ?? active.sentiment}
@@ -835,6 +849,9 @@ export default function WhatsAppPage() {
                     optIn={active.lead.optIn}
                     holdReason={heldJob?.holdReason}
                     breakdown={displayBreakdown || null}
+                    explanation={
+                      lastScored?.explanation ?? persistedScoring?.explanation ?? null
+                    }
                     signals={displaySignals}
                   />
                 </>
