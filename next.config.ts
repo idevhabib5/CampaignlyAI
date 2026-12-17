@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
     "/**": ["./prisma/dev.db", "./prisma/schema.prisma"],
   },
   serverExternalPackages: [
+    "playwright-core",
     "@prisma/client",
     "prisma",
     "bcryptjs",

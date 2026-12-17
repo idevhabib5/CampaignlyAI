@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { EmptyState, PageHeader, StatusBadge } from "@/components/ui";
 import { formatCurrency, formatNumber } from "@/lib/utils";
@@ -20,6 +21,9 @@ type Creative = {
   complianceNotes?: string | null;
 };
 type MediaItem = {
+  source?: string; processingStatus?: string; inspectedAt?: string | null;
+  width?: number | null; height?: number | null; thumbnailUrl?: string | null;
+  renderedBy?: { projectId: string | null; projectRevision: number; status: string } | null;
   id: string;
   filename: string;
   url: string;
@@ -90,6 +94,7 @@ const emptyForm = {
 export default function CampaignsPage() {
   const searchParams = useSearchParams();
   const preselected = searchParams.get("creativeId") || "";
+  const preselectedMedia = searchParams.get("mediaAssetId") || "";
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [creatives, setCreatives] = useState<Creative[]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
@@ -100,9 +105,9 @@ export default function CampaignsPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [bradleyNote, setBradleyNote] = useState("");
-  const [showForm, setShowForm] = useState(Boolean(preselected));
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [form, setForm] = useState({ ...emptyForm, adCreativeId: preselected });
+  const [showForm, setShowForm] = useState(Boolean(preselected || preselectedMedia));
+  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get("campaignId"));
+  const [form, setForm] = useState({ ...emptyForm, adCreativeId: preselected, mediaAssetId: preselectedMedia });
 
   async function load() {
     const [cRes, aRes, mRes, mediaRes] = await Promise.all([
@@ -117,15 +122,23 @@ export default function CampaignsPage() {
       mRes.json(),
       mediaRes.json(),
     ]);
+    for (const [response, data] of [[cRes, cData], [aRes, aData], [mRes, mData], [mediaRes, mediaData]] as const) {
+      if (!response.ok) throw Error(data.error || "Could not load campaign choices.");
+    }
+    const readyMedia: MediaItem[] = (mediaData.assets || []).filter((a: MediaItem) =>
+      (a.source !== "photo_draft" || a.id === preselectedMedia) && (a.mediaType === "image" || a.mediaType === "video") && a.processingStatus === "ready" &&
+      (a.source !== "storyboard_render" || (a.renderedBy?.status === "succeeded" && a.inspectedAt)));
+    if (preselectedMedia && !readyMedia.some(a => a.id === preselectedMedia)) setError("The requested media is unavailable. Select an available file from your library.");
     setCampaigns(cData.campaigns || []);
-    setCreatives(aData.creatives || []);
-    setMedia((mediaData.assets || []).filter((a: MediaItem) => a.mediaType === "image" || a.mediaType === "video"));
+    const choices = (aData.creatives || []).filter((c: {id:string;templateId?:string}) => c.templateId !== "photo-v1" || c.id === preselected);
+    setCreatives(choices);
+    setMedia(readyMedia);
     setMeta(mData.connection);
     setBusinessLocation(mData.businessLocation || null);
     setForm((f) => {
       const next = { ...f };
-      if (!next.adCreativeId && aData.creatives?.[0]) next.adCreativeId = aData.creatives[0].id;
-      if (!next.mediaAssetId && mediaData.assets?.[0]) next.mediaAssetId = mediaData.assets[0].id;
+      if (!next.adCreativeId && !preselectedMedia && choices[0]) next.adCreativeId = choices[0].id;
+      if (!next.mediaAssetId && !preselectedMedia && readyMedia[0]) next.mediaAssetId = readyMedia[0].id;
       if (mData.connection?.adAccountId) next.adAccountId = mData.connection.adAccountId;
       if (mData.connection?.pageId) next.pageId = mData.connection.pageId;
       if (!next.resolvedLocation && mData.businessLocation) {
@@ -141,7 +154,7 @@ export default function CampaignsPage() {
   }
 
   useEffect(() => {
-    load();
+    load().catch(error => { setError(error.message); setLoading(false); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -153,6 +166,16 @@ export default function CampaignsPage() {
     () => media.find((m) => m.id === form.mediaAssetId),
     [media, form.mediaAssetId]
   );
+  useEffect(() => {
+    if ((selectedMedia?.source === "storyboard_render" || selectedMedia?.source === "photo_draft") && selectedMedia.placement) {
+      const placement = selectedMedia.placement;
+      setForm(f => ({ ...f, placements: [placement], previewPlacement: placement }));
+    }
+  }, [selectedMedia?.id, selectedMedia?.source, selectedMedia?.placement]);
+  const mediaIssue = form.mediaAssetId && !selectedMedia ? "Select an available media file." :
+    selectedMedia?.source === "photo_draft" && form.placements.some(p=>p!=="feed_square") ? "Choose square feed for this photo ad." :
+    selectedMedia?.source === "storyboard_render" && form.placements.some(p => p !== selectedMedia.placement)
+      ? "This video supports its rendered placement only. Choose a matching format or render another version." : "";
   const selectedCampaign = useMemo(
     () => campaigns.find((c) => c.id === selectedId) || null,
     [campaigns, selectedId]
@@ -347,7 +370,9 @@ export default function CampaignsPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Action failed");
-      if (data.syncError) {
+      if (data.mediaIssue) {
+        setError(data.mediaIssue);
+      } else if (data.syncError) {
         setMessage(`${data.syncError} Previous metrics kept.`);
       } else {
         setMessage(
@@ -365,7 +390,7 @@ export default function CampaignsPage() {
     }
   }
 
-  const previewAspect =
+  const previewAspect = selectedMedia?.source === "storyboard_render" && selectedMedia.width && selectedMedia.height ? `${selectedMedia.width} / ${selectedMedia.height}` :
     META_PLACEMENTS.find((p) => p.id === form.previewPlacement)?.aspect || "1 / 1";
 
   return (
@@ -457,6 +482,7 @@ export default function CampaignsPage() {
                 value={form.adCreativeId}
                 onChange={(e) => setForm({ ...form, adCreativeId: e.target.value })}
               >
+                <option value="">Choose reviewed ad copy</option>
                 {creatives.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.headline}
@@ -466,6 +492,7 @@ export default function CampaignsPage() {
             </div>
             <div>
               <label className="label">Media revision</label>
+              <Link className="mb-2 block text-xs text-teal-700 underline" href={`/dashboard/ads${form.mediaAssetId ? `?mediaAssetId=${encodeURIComponent(form.mediaAssetId)}` : ""}`}>Generate ad copy for this campaign</Link>
               <select
                 className="input"
                 required
@@ -475,7 +502,7 @@ export default function CampaignsPage() {
                 <option value="">Select media</option>
                 {media.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.filename} ({m.mediaType})
+                    {m.filename} ({m.mediaType}){m.renderedBy ? ` · storyboard v${m.renderedBy.projectRevision}` : ""}
                   </option>
                 ))}
               </select>
@@ -634,7 +661,7 @@ export default function CampaignsPage() {
                     }`}
                     onClick={() => togglePlacement(p.id)}
                   >
-                    {p.label}
+                    {p.id === "landscape" && selectedMedia?.source === "storyboard_render" ? "Landscape (16:9 video)" : p.label}
                   </button>
                 ))}
               </div>
@@ -644,11 +671,11 @@ export default function CampaignsPage() {
               <button
                 type="submit"
                 className="btn-primary"
-                disabled={busy || creatives.length === 0 || !metaConnected}
+                disabled={busy || !selectedCreative || !selectedMedia || !!mediaIssue || !metaConnected}
               >
                 {busy ? "Working..." : "Confirm and submit to Meta"}
               </button>
-              <button type="button" className="btn-secondary" disabled={busy} onClick={saveDraft}>
+              <button type="button" className="btn-secondary" disabled={busy || !selectedCreative || !!mediaIssue} onClick={saveDraft}>
                 Save draft
               </button>
             </div>
@@ -666,18 +693,20 @@ export default function CampaignsPage() {
                   const p = META_PLACEMENTS.find((x) => x.id === id);
                   return (
                     <option key={id} value={id}>
-                      {p?.label || id}
+                      {id === "landscape" && selectedMedia?.source === "storyboard_render" ? "Landscape (16:9 video)" : p?.label || id}
                     </option>
                   );
                 })}
               </select>
             </div>
+            {mediaIssue && <p role="alert" className="mb-3 text-sm text-amber-800">{mediaIssue}</p>}
+            {selectedMedia?.renderedBy && <div className="mb-3 text-sm text-slate-600"><p>Storyboard revision {selectedMedia.renderedBy.projectRevision}. Review the full video and its ad copy before submission.</p>{selectedMedia.renderedBy.projectId && <Link className="text-teal-700 underline" href={`/dashboard/media/storyboards?projectId=${encodeURIComponent(selectedMedia.renderedBy.projectId)}`}>Open storyboard</Link>}</div>}
             <div
               className="mx-auto w-full max-w-[280px] overflow-hidden rounded-xl border border-[var(--line)] bg-slate-100"
               style={{ aspectRatio: previewAspect }}
             >
               {selectedMedia?.mediaType === "video" ? (
-                <video src={selectedMedia.url} className="h-full w-full object-cover" muted controls />
+                <video key={selectedMedia.id} src={selectedMedia.url} poster={selectedMedia.thumbnailUrl || undefined} className="h-full w-full object-contain" controls preload="metadata" />
               ) : selectedMedia ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={selectedMedia.url} alt="" className="h-full w-full object-cover" />

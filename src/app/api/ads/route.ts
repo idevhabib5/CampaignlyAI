@@ -2,20 +2,35 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
 import { generateAdContent, isLiveAdsAiConfigured } from "@/lib/services/ai";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const session = await requireSession();
-    const creatives = await prisma.adCreative.findMany({
-      where: { userId: session.id },
-      orderBy: { createdAt: "desc" },
-    });
+    const params = new URL(req.url).searchParams;
+    const paginated = params.has("page");
+    const page = z.coerce.number().int().min(1).max(100000).parse(params.get("page") || 1);
+    const query = (params.get("q") || "").trim().slice(0, 200);
+    const status = z.enum(["all", "pass", "warn", "fail", "unchecked"]).parse(params.get("status") || "all");
+    const where: Prisma.AdCreativeWhereInput = {
+      userId: session.id,
+      ...(paginated ? { status: { notIn: ["photo_draft", "photo_previous"] } } : {}),
+      ...(query ? { OR: [{ headline: { contains: query } }, { primaryText: { contains: query } }] } : {}),
+      ...(status === "unchecked" ? { complianceStatus: { notIn: ["pass", "warn", "fail"] } } : status !== "all" ? { complianceStatus: status } : {}),
+    };
+    const [creatives, total] = await Promise.all([
+      prisma.adCreative.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(paginated ? { skip: (page - 1) * 12, take: 12 } : {}) }),
+      prisma.adCreative.count({ where }),
+    ]);
     return jsonOk({
       creatives,
+      total,
+      page,
+      pageSize: 12,
       aiMode: isLiveAdsAiConfigured() ? "live" : "mock_or_unconfigured",
       providers: {
         gemini: Boolean(
@@ -166,6 +181,7 @@ export async function DELETE(req: Request) {
     });
     if (!existing) return jsonError("Ad not found", 404);
 
+    if (existing.templateId === "photo-v1") return jsonError("Manage this ad in Draft Ads.", 409);
     await prisma.adCreative.delete({ where: { id } });
     return jsonOk({ deleted: true, id });
   } catch (error) {

@@ -1,8 +1,11 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+import { withBusinessState } from "@/lib/services/onboarding/business-state";
+import { assertIdentityUpdate, identityFields, identityLocked } from "@/lib/services/onboarding/business-policy";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { identitySchema } from "@/lib/services/brand/identity";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
@@ -34,7 +37,10 @@ const schema = z.object({
   website: z.string().optional(),
   location: z.string().optional(),
   services: z.string().optional(),
-  brandColors: z.string().optional(),
+  brandColors: z.string().max(64000).refine(raw=>{
+    if(!raw.includes("identity"))return true;
+    try{return identitySchema.safeParse(JSON.parse(raw).identity).success;}catch{return false;}
+  },"Check the saved brand details.").optional(),
   logoUrl: z.string().optional(),
   complete: z.boolean().optional(),
   /** When true, call AI and refresh stored recommendations */
@@ -44,7 +50,7 @@ const schema = z.object({
 export async function GET() {
   try {
     const session = await requireSession();
-    const business = await prisma.businessProfile.findUnique({ where: { userId: session.id } });
+    const { business } = await withBusinessState(prisma, session.id, async (_tx, state) => state);
     const liveAi = isLiveOnboardingAiConfigured();
     return jsonOk({
       business,
@@ -64,7 +70,8 @@ export async function PUT(req: Request) {
     const session = await requireSession();
     const data = schema.parse(await req.json());
 
-    const existing = await prisma.businessProfile.findUnique({ where: { userId: session.id } });
+    const { business: existing } = await withBusinessState(prisma, session.id, async (_tx, state) => state);
+    assertIdentityUpdate(existing, data);
 
     const businessName = data.businessName ?? existing?.businessName ?? "My Business";
     const industry = data.industry ?? existing?.industry ?? "Local Services";
@@ -156,11 +163,25 @@ export async function PUT(req: Request) {
       aiRecommendations,
     };
 
-    // Upsert avoids FK/unique races when logo upload and step-save run close together
-    const business = await prisma.businessProfile.upsert({
-      where: { userId: session.id },
-      create: { userId: session.id, ...payload },
-      update: payload,
+    const business = await withBusinessState(prisma, session.id, async (tx, state) => {
+      // Recheck after any AI call and under the owner lock. Reject stale identity
+      // snapshots too, even when the caller omitted identity fields.
+      assertIdentityUpdate(state.business, { ...data, businessName, website: website || "" });
+      const locked = identityLocked(state.business);
+      const result = await tx.businessProfile.upsert({
+        where: { userId: session.id },
+        create: { userId: session.id, ...payload,
+          ...(payload.onboardingComplete ? identityFields(website, businessName) : {}) },
+        update: { ...payload,
+          ...(locked ? { onboardingComplete: true, onboardingStep: state.business!.onboardingStep } : {}),
+          ...(!locked && payload.onboardingComplete ? identityFields(website, businessName) : {}) },
+      });
+      if (result.identityLockedAt) await tx.onboardingWorkspace.upsert({
+        where: { userId: session.id },
+        create: { userId: session.id, confirmedAt: result.identityLockedAt },
+        update: { confirmedAt: state.workspace?.confirmedAt || result.identityLockedAt },
+      });
+      return result;
     });
 
     return jsonOk({ business });

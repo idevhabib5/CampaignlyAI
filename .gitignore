@@ -54,3 +54,12 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# Local database backups
+/prisma/*.identity-backup-*
+/.next-identity-tests/
+
+/prisma/*.media-backup-*
+
+/prisma/*.storyboard-backup-*
+prisma/*.render-backup-*

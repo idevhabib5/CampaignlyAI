@@ -1,14 +1,17 @@
+import { ingestMedia } from "@/lib/services/media/library";
+import { inspectMedia, MAX_MEDIA_BYTES } from "@/lib/services/media/inspect";
+import { readObjectBuffer, putObject, makeStorageKey } from "@/lib/services/media/storage";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { withBusinessState } from "@/lib/services/onboarding/business-state";
 import { handleApiError, jsonOk } from "@/lib/api";
 import {
   getPlacementSizes,
   getMediaPipelineMeta,
-  uploadMediaFile,
   processResize,
   processBrand,
   processEnhance,
@@ -31,6 +34,7 @@ export async function GET(req: Request) {
         ...(parentId ? { parentId } : {}),
       },
       orderBy: { createdAt: "desc" },
+      include: { renderedBy: { select: { projectId: true, projectRevision: true, status: true } } },
     });
 
     // Repair broken local preview URLs (absolute localhost + JPEG saved as .png)
@@ -45,6 +49,7 @@ export async function GET(req: Request) {
               storageKey: fix.storageKey,
               mimeType: fix.mimeType,
             },
+            include: { renderedBy: { select: { projectId: true, projectRevision: true, status: true } } },
           });
         }
         return asset;
@@ -60,6 +65,7 @@ export async function GET(req: Request) {
 
 const actionSchema = z.object({
   action: z.enum([
+    "inspect",
     "caption",
     "save_captions",
     "resize",
@@ -119,27 +125,38 @@ async function createChildAsset(
     notes?: string;
   }
 ) {
-  return prisma.mediaAsset.create({
-    data: {
-      userId,
-      parentId,
-      filename: data.filename,
-      mimeType: data.mimeType,
-      mediaType: data.mediaType,
-      url: data.url,
-      storageKey: data.storageKey,
-      width: data.width,
-      height: data.height,
-      durationSec: data.durationSec,
-      brandApplied: data.brandApplied ?? false,
-      captions: data.captions,
-      captionTrackUrl: data.captionTrackUrl,
-      placement: data.placement,
-      source: data.source,
-      processingStatus: "ready",
-      notes: data.notes,
-    },
-  });
+  let preview: Awaited<ReturnType<typeof putObject>> | undefined;
+  try {
+    const parent = await prisma.mediaAsset.findFirstOrThrow({ where: { id: parentId, userId } });
+    const { thumbnail, ext, contentHash, ...measured } = await inspectMedia(await readObjectBuffer(data.storageKey, data.url));
+    void ext; void contentHash;
+    preview = thumbnail ? await putObject({ key: makeStorageKey(userId, "thumbnail.jpg"), body: thumbnail, contentType: "image/jpeg" }) : undefined;
+    return await prisma.mediaAsset.create({
+      data: {
+        userId,
+        parentId,
+        businessId: parent.businessId,
+        sourceUrl: parent.sourceUrl,
+        sourcePageUrl: parent.sourcePageUrl,
+        filename: data.filename,
+        url: data.url,
+        storageKey: data.storageKey,
+        brandApplied: data.brandApplied ?? false,
+        captions: data.captions,
+        captionTrackUrl: data.captionTrackUrl,
+        placement: data.placement,
+        source: data.source,
+        processingStatus: "ready",
+        notes: data.notes,
+        ...measured,
+        thumbnailUrl: preview?.url,
+        thumbnailStorageKey: preview?.storageKey,
+      },
+    });
+  } catch (error) {
+    await Promise.allSettled([deleteObject(data.storageKey), deleteObject(preview?.storageKey)]);
+    throw error;
+  }
 }
 
 export async function POST(req: Request) {
@@ -154,31 +171,12 @@ export async function POST(req: Request) {
       if (!(file instanceof File)) {
         throw new Error("Missing file field");
       }
-      const buffer = Buffer.from(await file.arrayBuffer());
-      const uploaded = await uploadMediaFile({
-        userId: session.id,
-        filename: file.name || "upload.bin",
-        mimeType: file.type || "application/octet-stream",
-        buffer,
+      if (file.size > MAX_MEDIA_BYTES) throw Error("File too large (max 25MB).");
+      const result = await ingestMedia(prisma, {
+        userId: session.id, filename: file.name || "upload.bin",
+        mimeType: file.type, buffer: Buffer.from(await file.arrayBuffer()),
       });
-      const asset = await prisma.mediaAsset.create({
-        data: {
-          userId: session.id,
-          filename: uploaded.filename,
-          mimeType: uploaded.mimeType,
-          mediaType: uploaded.mediaType,
-          url: uploaded.url,
-          storageKey: uploaded.storageKey,
-          width: uploaded.width,
-          height: uploaded.height,
-          durationSec: uploaded.durationSec,
-          source: uploaded.source,
-          processingStatus: "ready",
-          notes: uploaded.notes,
-        },
-      });
-      const pipeline = await getMediaPipelineMeta();
-      return jsonOk({ asset, pipeline });
+      return jsonOk({ ...result, pipeline: await getMediaPipelineMeta() });
     }
 
     // JSON actions
@@ -189,9 +187,32 @@ export async function POST(req: Request) {
     if (!asset) throw new Error("Asset not found");
 
     if (body.action === "delete") {
-      await deleteObject(asset.storageKey);
-      await prisma.mediaAsset.delete({ where: { id: asset.id } });
+      await withBusinessState(prisma, session.id, async tx => {
+        if (asset.source === "photo_draft" || await tx.mediaAsset.count({where:{parentId:asset.id,source:"photo_draft"}})) throw Error("This image is used by a saved ad.");
+        if (await tx.campaign.count({ where: { mediaAssetId: asset.id } })) throw Error("This file is attached to a campaign and cannot be deleted.");
+        if (await tx.videoProjectAsset.count({ where: { assetId: asset.id } })) throw Error("This file is used by a storyboard. Delete that storyboard before removing its source media.");
+        await tx.mediaAsset.delete({ where: { id: asset.id } });
+      });
+      await Promise.allSettled([deleteObject(asset.storageKey), deleteObject(asset.thumbnailStorageKey)]);
       return jsonOk({ deleted: true, id: asset.id });
+    }
+
+    if (body.action === "inspect") {
+      if (!asset.storageKey) throw Error("Only stored files can be inspected. Upload the original file first.");
+      const { thumbnail, ext, ...metadata } = await inspectMedia(await readObjectBuffer(asset.storageKey, asset.url));
+      void ext;
+      // Existing variants keep independent identities; dedup applies to ingested originals.
+      const { contentHash, ...measured } = metadata;
+      void contentHash;
+      const preview = thumbnail ? await putObject({ key: makeStorageKey(session.id, "thumbnail.jpg"), body: thumbnail, contentType: "image/jpeg" }) : undefined;
+      try {
+        const updated = await prisma.mediaAsset.update({ where: { id: asset.id }, data: { ...measured, thumbnailUrl: preview?.url, thumbnailStorageKey: preview?.storageKey } });
+        await deleteObject(asset.thumbnailStorageKey);
+        return jsonOk({ asset: updated });
+      } catch (error) {
+        await deleteObject(preview?.storageKey);
+        throw error;
+      }
     }
 
     const brand = await getBrandKit(session.id);
@@ -370,7 +391,7 @@ export async function POST(req: Request) {
     } catch (err) {
       await prisma.mediaAsset.update({
         where: { id: asset.id },
-        data: { processingStatus: "failed" },
+        data: { processingStatus: asset.processingStatus },
       });
       throw err;
     }

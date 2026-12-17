@@ -25,10 +25,13 @@ model User {
   business            BusinessProfile?
   onboarding          OnboardingWorkspace?
   creatives           AdCreative[]
+  renderJobs          RenderJob[]
+  videoProjects       VideoProject[]
   mediaAssets         MediaAsset[]
   campaigns           Campaign[]
   leads               Lead[]
   conversations       WhatsAppConversation[]
+  whatsAppCampaigns   WhatsAppCampaign[]
   subscription        Subscription?
   notifications       Notification[]
   metaConnection      MetaConnection?
@@ -66,11 +69,16 @@ model BusinessProfile {
   industryOther       String?
   onboardingStep      Int      @default(1)
   onboardingComplete  Boolean  @default(false)
+  identityLockedAt    DateTime?
+  approvedWebsiteHost String?
+  identityReviewReason String?
   aiRecommendations   String?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mediaAssets MediaAsset[]
+  videoProjects VideoProject[]
 }
 
 model AdCreative {
@@ -236,6 +244,24 @@ model AdEmbedding {
 }
 
 model MediaAsset {
+  renderedBy RenderJob?
+  storyboardProjects VideoProjectAsset[]
+  businessId       String?
+  contentHash      String?
+  sizeBytes        Int?
+  durationMs       Int?
+  hasAudio         Boolean?
+  rotation         Int?
+  sourceUrl        String?
+  sourcePageUrl    String?
+  importedAt       DateTime?
+  rightsConfirmedAt DateTime?
+  inspectedAt      DateTime?
+  analysisJson     String?
+  thumbnailUrl     String?
+  thumbnailStorageKey String?
+  business         BusinessProfile? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  @@unique([userId, contentHash])
   id               String   @id @default(cuid())
   userId           String
   parentId         String?
@@ -336,6 +362,8 @@ model Lead {
   engagementLevel String    @default("low")
   optIn           Boolean   @default(true)
   doNotContact    Boolean   @default(false)
+  whatsAppMarketingOptInAt DateTime?
+  whatsAppMarketingOptInSource String?
   readyNotifiedAt DateTime?
   metaLeadId      String?
   lastActivityAt  DateTime  @default(now())
@@ -346,6 +374,7 @@ model Lead {
   campaign     Campaign?             @relation(fields: [campaignId], references: [id])
   conversation WhatsAppConversation?
   nurtureJobs  NurtureJob[]
+  campaignRecipients WhatsAppCampaignRecipient[]
 }
 
 model WhatsAppConnection {
@@ -388,11 +417,13 @@ model WhatsAppConversation {
   lead        Lead              @relation(fields: [leadId], references: [id], onDelete: Cascade)
   messages    WhatsAppMessage[]
   nurtureJobs NurtureJob[]
+  campaignRecipients WhatsAppCampaignRecipient[]
 }
 
 model WhatsAppMessage {
   id                String   @id @default(cuid())
   conversationId    String
+  campaignRecipientId String? @unique
   direction         String // inbound | outbound
   sender            String // LEAD | AI | OWNER | SYSTEM
   content           String
@@ -401,8 +432,49 @@ model WhatsAppMessage {
   createdAt         DateTime @default(now())
 
   conversation WhatsAppConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  campaignRecipient WhatsAppCampaignRecipient? @relation(fields: [campaignRecipientId], references: [id], onDelete: SetNull)
 
   @@unique([conversationId, providerMessageId])
+}
+
+model WhatsAppCampaign {
+  id             String   @id @default(cuid())
+  userId         String
+  requestKey     String   @unique
+  name           String
+  templateName   String
+  templateLanguage String
+  templateBody   String
+  status         String   @default("queued") // queued | sending | completed | partial | failed
+  recipientCount Int      @default(0)
+  sentCount      Int      @default(0)
+  failedCount    Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user       User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipients WhatsAppCampaignRecipient[]
+
+  @@index([userId, createdAt])
+}
+
+model WhatsAppCampaignRecipient {
+  id             String   @id @default(cuid())
+  campaignId     String
+  leadId         String
+  conversationId String?
+  status         String   @default("queued") // queued | sending | sent | failed | skipped
+  errorMessage   String?
+  processedAt    DateTime?
+  createdAt      DateTime @default(now())
+
+  campaign    WhatsAppCampaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  lead        Lead               @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  conversation WhatsAppConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  message     WhatsAppMessage?
+
+  @@unique([campaignId, leadId])
+  @@index([campaignId, status])
 }
 
 model NurtureJob {
@@ -491,4 +563,74 @@ model ReferralCampaign {
   signups   Int      @default(0)
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
+}
+
+model VideoProject {
+  renderJobs RenderJob[]
+  id String @id @default(cuid())
+  userId String
+  businessId String
+  name String
+  status String @default("draft")
+  briefJson String
+  storyboardJson String
+  contextJson String
+  contextHash String
+  source String
+  model String?
+  warning String?
+  attempts Int @default(0)
+  revision Int @default(1)
+  validatedAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  assets VideoProjectAsset[]
+  @@index([userId, createdAt])
+}
+
+model VideoProjectAsset {
+  projectId String
+  assetId String
+  project VideoProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  asset MediaAsset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  @@id([projectId, assetId])
+  @@index([assetId])
+}
+
+model RenderJob {
+  id String @id @default(cuid())
+  userId String
+  projectId String?
+  projectRevision Int
+  idempotencyKey String @unique
+  status String @default("queued")
+  stage String @default("queued")
+  progress Int @default(0)
+  attempts Int @default(0)
+  maxAttempts Int @default(3)
+  availableAt DateTime @default(now())
+  leaseToken String?
+  leaseExpiresAt DateTime?
+  heartbeatAt DateTime?
+  workerId String?
+  cancelRequested Boolean @default(false)
+  lastError String?
+  planJson String
+  contextJson String
+  contextHash String
+  assetsJson String
+  optionsJson String
+  stagingJson String @default("[]")
+  outputAssetId String? @unique
+  startedAt DateTime?
+  completedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project VideoProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  outputAsset MediaAsset? @relation(fields: [outputAssetId], references: [id], onDelete: SetNull)
+  @@index([status, availableAt])
+  @@index([userId, projectId])
 }

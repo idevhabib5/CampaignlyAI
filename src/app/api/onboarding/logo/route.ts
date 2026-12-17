@@ -1,3 +1,5 @@
+import { withBusinessState } from "@/lib/services/onboarding/business-state";
+import { assertWebsiteImport } from "@/lib/services/onboarding/business-policy";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -5,7 +7,7 @@ import { findWebsiteLogo } from "@/lib/services/onboarding/website";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
-import { uploadMediaFile } from "@/lib/services/media";
+import { deleteObject, uploadMediaFile } from "@/lib/services/media";
 import { extractBrandColors } from "@/lib/services/onboarding/brand-colors";
 
 /** Multipart logo upload for M01 — stores media asset + suggests brand colors. */
@@ -17,17 +19,26 @@ export async function POST(req: Request) {
       const input = await req.json().catch(() => null);
       if (typeof input?.url !== "string" || input.url.length > 1500)
         return jsonError("Enter a public website or image address.");
+      const { business } = await withBusinessState(prisma, session.id, async (_tx, state) => state);
+      assertWebsiteImport(business, input.url);
+      // The downloader independently restricts redirects to this same host.
+      let image;
       try {
-        const image = await findWebsiteLogo(input.url);
+        image = await findWebsiteLogo(input.url);
         if (image.url.href.length > 1000) throw Error("Logo URL too long");
-        const brandColors = await extractBrandColors(image.buffer);
-        return jsonOk({ logoUrl: image.url.href, brandColors });
+
       } catch {
         return jsonError(
           "We couldn’t read a logo from this address. Try a direct PNG, JPEG or WebP link, or upload the logo.",
           422,
         );
       }
+      await withBusinessState(prisma, session.id, async (_tx, state) => {
+        assertWebsiteImport(state.business, input.url);
+        assertWebsiteImport(state.business, image.url.href);
+      });
+      const brandColors = await extractBrandColors(image.buffer);
+      return jsonOk({ logoUrl: image.url.href, brandColors });
     }
     if (!contentType.includes("multipart/form-data")) {
       return jsonError("Expected multipart/form-data", 400);
@@ -44,6 +55,7 @@ export async function POST(req: Request) {
       return jsonError("Logo must be an image (JPEG, PNG, or WebP)", 400);
     }
 
+    if (file.size > 8 * 1024 * 1024) return jsonError("Logo too large (max 8MB)", 400);
     const buffer = Buffer.from(await file.arrayBuffer());
     if (buffer.length > 8 * 1024 * 1024) {
       return jsonError("Logo too large (max 8MB)", 400);
@@ -57,19 +69,15 @@ export async function POST(req: Request) {
     });
 
     if (uploaded.mediaType !== "image") {
+      await Promise.allSettled([deleteObject(uploaded.storageKey), deleteObject(uploaded.thumbnailStorageKey)]);
       return jsonError("Logo must be an image", 400);
     }
 
     const asset = await prisma.mediaAsset.create({
       data: {
         userId: session.id,
-        filename: uploaded.filename,
-        mimeType: uploaded.mimeType,
-        mediaType: uploaded.mediaType,
-        url: uploaded.url,
-        storageKey: uploaded.storageKey,
-        width: uploaded.width,
-        height: uploaded.height,
+        ...uploaded,
+        contentHash: null,
         source: "logo_upload",
         processingStatus: "ready",
         notes: "Business logo from onboarding",
@@ -85,7 +93,7 @@ export async function POST(req: Request) {
 
     // Upsert logo only — do not race a full profile create against step saves
     if (form.get("draftOnly") !== "1")
-      await prisma.businessProfile.upsert({
+      await withBusinessState(prisma, session.id, async (tx) => tx.businessProfile.upsert({
         where: { userId: session.id },
         create: {
           userId: session.id,
@@ -99,7 +107,7 @@ export async function POST(req: Request) {
         update: {
           logoUrl: uploaded.url,
         },
-      });
+      }));
 
     return jsonOk({
       logoUrl: uploaded.url,

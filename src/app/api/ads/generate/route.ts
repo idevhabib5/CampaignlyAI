@@ -1,30 +1,14 @@
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-import { z } from "zod";
+import { generateBriefSchema } from "@/lib/services/ads/validation";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
 import { runResearchPoweredGenerate } from "@/lib/services/ads/generate";
 import { isLiveAdsAiConfigured } from "@/lib/services/ai";
 
-const schema = z.object({
-  objective: z.string().optional(),
-  industry: z.string().optional(),
-  location: z.string().optional(),
-  language: z.string().optional(),
-  usp: z.string().optional(),
-  landingUrl: z.string().optional(),
-  ageMin: z.number().optional(),
-  ageMax: z.number().optional(),
-  gender: z.string().optional(),
-  templateId: z.string().optional(),
-  variationCount: z.number().min(1).max(5).optional(),
-  creativity: z.number().min(0).max(1).optional(),
-  primaryTextLength: z.enum(["short", "medium", "long"]).optional(),
-  strategies: z.array(z.string()).optional(),
-  save: z.boolean().optional(),
-});
+const schema = generateBriefSchema;
 
 export async function POST(req: Request) {
   try {

@@ -1,9 +1,13 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { RenderActivity } from "./render-activity";
+import { WebsiteMediaImport } from "./website-import";
 import { EmptyState, PageHeader } from "@/components/ui";
 
 type Asset = {
+  renderedBy?: { projectId: string | null; projectRevision: number; status: string } | null;
   id: string;
   filename: string;
   mediaType: string;
@@ -20,6 +24,13 @@ type Asset = {
   processingStatus?: string | null;
   notes: string | null;
   createdAt: string;
+  thumbnailUrl?: string | null;
+  sourcePageUrl?: string | null;
+  sourceUrl?: string | null;
+  importedAt?: string | null;
+  inspectedAt?: string | null;
+  durationMs?: number | null;
+  hasAudio?: boolean | null;
 };
 
 type Placement = { id: string; name: string; width: number; height: number };
@@ -74,6 +85,7 @@ function VideoPlayer({
       key={`${asset.id}-${asset.captionTrackUrl || "none"}`}
       ref={videoRef}
       src={asset.url}
+      poster={asset.thumbnailUrl || undefined}
       className={className || "h-full w-full bg-black object-contain"}
       controls
       playsInline
@@ -99,6 +111,9 @@ export default function MediaPage() {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const importsPanel = useRef<HTMLElement>(null);
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => { if (recent.length) importsPanel.current?.focus(); }, [recent]);
   const [selected, setSelected] = useState<Asset | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -115,8 +130,9 @@ export default function MediaPage() {
   async function load(keepId?: string) {
     const res = await fetch("/api/media");
     const data = await res.json();
+    if (!res.ok) throw Error(data.error || "Could not load media.");
     const nextAssets: Asset[] = data.assets || [];
-    setAssets(nextAssets);
+    setAssets(nextAssets.filter(asset => asset.source !== "photo_draft"));
     setPlacements(data.placements || []);
     setPipeline(data.pipeline || null);
     if (data.placements?.[0]?.id) setPlacementId((prev) => prev || data.placements[0].id);
@@ -130,7 +146,7 @@ export default function MediaPage() {
   }
 
   useEffect(() => {
-    load();
+    load().catch(error => { setError(error.message); setLoading(false); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -148,19 +164,22 @@ export default function MediaPage() {
     setBusy(true);
     setMessage("");
     setError("");
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetch("/api/media", { method: "POST", body: form });
-    const data = await res.json();
-    setBusy(false);
-    if (!res.ok) {
-      setError(data.error || "Upload failed");
-      return;
-    }
-    setMessage(`Uploaded ${data.asset.filename}. Select it to play and add captions.`);
-    setSelected(data.asset);
-    if (fileRef.current) fileRef.current.value = "";
-    await load(data.asset.id);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/media", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Upload failed");
+        return;
+      }
+      setMessage(data.duplicate ? "This file is already in your library." : `Uploaded ${data.asset.filename}. Select it to preview.`);
+      setSelected(data.asset);
+      if (fileRef.current) fileRef.current.value = "";
+      await load(data.asset.id);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Upload failed. Try again.");
+    } finally { setBusy(false); }
   }
 
   async function runAction(action: string, extra: Record<string, unknown> = {}) {
@@ -168,46 +187,51 @@ export default function MediaPage() {
     setBusy(true);
     setMessage("");
     setError("");
-    const res = await fetch("/api/media", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, assetId: selected.id, ...extra }),
-    });
-    const data = await res.json();
-    setBusy(false);
-    if (!res.ok) {
-      setError(data.error || "Action failed");
-      return;
-    }
-    if (action === "delete") {
-      setMessage("Asset deleted.");
-      setSelected(null);
+    try {
+      const res = await fetch("/api/media", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, assetId: selected.id, ...extra }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Action failed");
+        return;
+      }
+      if (action === "delete") {
+        setMessage("Asset deleted.");
+        setSelected(null);
+        setEditorOpen(false);
+        setCaptionText("");
+        await load();
+        return;
+      }
+      if (data.asset) {
+        setSelected(data.asset);
+        if (data.asset.captions) setCaptionText(data.asset.captions);
+        const label =
+          action === "inspect"
+            ? "File inspected; dimensions and thumbnail updated."
+            : action === "caption"
+            ? `Captions ready (${data.provider || "ai"}). Play the video — CC is on.`
+            : action === "save_captions"
+              ? "Captions saved. Play the video to see them (CC)."
+              : action === "resize"
+                ? "Placement variant created."
+                : action === "brand"
+                  ? "Brand kit applied — new variant saved."
+                  : action === "enhance"
+                    ? "Image enhanced."
+                    : action === "snippet"
+                      ? "Short-form snippet created."
+                      : "Manual edit saved as new asset.";
+        setMessage(label);
+      }
       setEditorOpen(false);
-      setCaptionText("");
-      await load();
-      return;
-    }
-    if (data.asset) {
-      setSelected(data.asset);
-      if (data.asset.captions) setCaptionText(data.asset.captions);
-      const label =
-        action === "caption"
-          ? `Captions ready (${data.provider || "ai"}). Play the video — CC is on.`
-          : action === "save_captions"
-            ? "Captions saved. Play the video to see them (CC)."
-            : action === "resize"
-              ? "Placement variant created."
-              : action === "brand"
-                ? "Brand kit applied — new variant saved."
-                : action === "enhance"
-                  ? "Image enhanced."
-                  : action === "snippet"
-                    ? "Short-form snippet created."
-                    : "Manual edit saved as new asset.";
-      setMessage(label);
-    }
-    setEditorOpen(false);
-    await load(data.asset?.id || selected.id);
+      await load(data.asset?.id || selected.id);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Media action failed. Try again.");
+    } finally { setBusy(false); }
   }
 
   const visible = assets.filter((a) => filter === "all" || a.mediaType === filter);
@@ -216,9 +240,14 @@ export default function MediaPage() {
     <div>
       <PageHeader
         title="Media library"
-        description="Upload creatives, play videos with controls, generate or write captions, and prepare Meta placements."
+        description="Choose a photo to create an ad, or select a file to edit it. Your originals stay in the library."
       />
 
+      <Link href="/dashboard/draft-ads" className="btn-primary mb-4 mr-3 inline-flex">Open Draft Ads</Link>
+      <Link href="/dashboard/media/storyboards" className="btn-secondary mb-4 inline-flex">Plan a video ad</Link>
+
+      <details className="mb-4"><summary className="cursor-pointer text-sm text-teal-800">Video jobs and service details</summary>
+      <RenderActivity />
       {pipeline && (
         <div className="mb-4 flex flex-wrap gap-2 text-xs font-medium">
           <span className="rounded-md bg-teal-50 px-2 py-1 text-teal-800">
@@ -237,6 +266,7 @@ export default function MediaPage() {
         </div>
       )}
 
+      </details>
       {message && (
         <p className="mb-3 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900">{message}</p>
       )}
@@ -263,6 +293,21 @@ export default function MediaPage() {
               </button>
             </div>
           </form>
+
+          <WebsiteMediaImport onImported={async ids => {
+            await load(ids[0]);
+            if (ids.length) { setRecent(ids); setFilter("all"); }
+          }} />
+          {recent.length > 0 && <section ref={importsPanel} tabIndex={-1} className="card scroll-mt-24 p-4 focus:ring-2 focus:ring-teal-600" aria-label="Imported photos">
+            <h2 className="font-semibold" role="status">Choose a photo for your ad</h2>
+            <div className="mt-3 flex gap-3 overflow-x-auto pb-2">
+              {assets.filter(a => recent.includes(a.id)).map(a => <Link key={a.id} href={"/dashboard/draft-ads?photo="+a.id} className="w-40 shrink-0 rounded-xl bg-teal-700 text-center text-sm font-semibold text-white">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="mb-2 aspect-video w-full rounded-t-xl object-cover" src={a.thumbnailUrl || a.url} alt={a.filename}/>
+                <span className="block pb-2">Create an ad →</span>
+              </Link>)}
+            </div>
+          </section>}
 
           {selected?.mediaType === "video" && (
             <div className="card overflow-hidden p-0">
@@ -305,14 +350,14 @@ export default function MediaPage() {
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {visible.map((asset) => (
+                  <div key={asset.id} className="min-w-0">
                   <button
-                    key={asset.id}
                     type="button"
                     onClick={() => {
                       setSelected(asset);
                       setCaptionText(asset.captions || "");
                     }}
-                    className={`card overflow-hidden text-left transition ${selected?.id === asset.id ? "ring-2 ring-teal-600" : "hover:border-teal-300"}`}
+                    className={`card w-full overflow-hidden text-left transition ${selected?.id === asset.id ? "ring-2 ring-teal-600" : "hover:border-teal-300"}`}
                   >
                     <div className="relative aspect-square bg-slate-100">
                       {asset.mediaType === "video" ? (
@@ -320,6 +365,7 @@ export default function MediaPage() {
                           <>
                             <video
                               src={asset.url}
+                              poster={asset.thumbnailUrl || undefined}
                               className="h-full w-full object-cover"
                               muted
                               playsInline
@@ -339,7 +385,7 @@ export default function MediaPage() {
                       ) : (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={asset.url}
+                          src={asset.thumbnailUrl || asset.url}
                           alt={asset.filename}
                           className="h-full w-full object-cover"
                           onError={(e) => {
@@ -380,6 +426,8 @@ export default function MediaPage() {
                       </div>
                     </div>
                   </button>
+                  {asset.mediaType === "image" && <Link href={"/dashboard/draft-ads?photo="+asset.id} className="block rounded-lg bg-teal-50 py-2 text-center text-sm font-semibold text-teal-800 hover:bg-teal-100">Create an ad →</Link>}
+                  </div>
                 ))}
               </div>
             )}
@@ -393,8 +441,23 @@ export default function MediaPage() {
           ) : (
             <>
               <div>
-                <p className="text-sm font-semibold text-[var(--ink)]">{selected.filename}</p>
+                {selected.mediaType === "image" && <div className="mb-4 space-y-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={selected.url} alt={selected.filename} className="max-h-72 w-full rounded-xl bg-slate-50 object-contain"/>
+                  <Link className="btn-primary inline-flex" href={"/dashboard/draft-ads?photo="+selected.id}>Create an ad</Link>
+                </div>}
+                <p className="break-all text-sm font-semibold text-[var(--ink)]">{selected.filename}</p>
                 <p className="mt-1 text-xs text-[var(--muted)]">{selected.notes || "Ready"}</p>
+                {selected.renderedBy && <div className="mt-2 space-y-2">
+                  <p className="text-xs text-slate-500">Rendered storyboard revision {selected.renderedBy.projectRevision}</p>
+                  {selected.renderedBy.projectId && <Link className="block text-sm text-teal-700 underline" href={`/dashboard/media/storyboards?projectId=${encodeURIComponent(selected.renderedBy.projectId)}`}>Open source storyboard</Link>}
+                  {selected.renderedBy.status === "succeeded" && selected.processingStatus === "ready" && <Link className="btn-primary inline-flex" href={`/dashboard/campaigns?mediaAssetId=${encodeURIComponent(selected.id)}`}>Use video in campaign</Link>}
+                  <a className="block text-sm text-teal-700 underline" href={selected.url} download={selected.filename}>Download MP4</a>
+                </div>}
+                {selected.sourcePageUrl && <a href={selected.sourcePageUrl} target="_blank" rel="noopener noreferrer" className="mt-2 block text-xs text-teal-700 underline">Website source page</a>}
+                {selected.importedAt && <p className="mt-1 text-xs text-slate-500">Imported {new Date(selected.importedAt).toLocaleDateString()}</p>}
+                {selected.inspectedAt && selected.mediaType === "video" && <p className="mt-1 text-xs text-slate-500">{selected.hasAudio ? "Contains audio" : "No audio track"}</p>}
+                {!selected.inspectedAt && <button type="button" className="btn-secondary mt-2" disabled={busy} onClick={() => runAction("inspect")}>Inspect original file</button>}
               </div>
 
               {selected.mediaType === "video" && (

@@ -1,5 +1,9 @@
 import { lookup } from "node:dns/promises";
 import { get } from "node:https";
+import { Writable, type Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip, createInflate, createBrotliDecompress } from "node:zlib";
+import { setTimeout as delay } from "node:timers/promises";
 import { isIP } from "node:net";
 import ipaddr from "ipaddr.js";
 import { Parser } from "htmlparser2";
@@ -32,6 +36,47 @@ export function websiteUrl(input: string, host?: string) {
   url.hash = "";
   url.search = "";
   return url;
+}
+
+class PageError extends Error {
+  constructor(message: string, readonly transient = false) { super(message); }
+}
+
+export function websiteFailure(error: unknown) {
+  if (error instanceof PageError) return error;
+  const { code, name } = error as NodeJS.ErrnoException ?? {};
+  if (name === "AbortError" || name === "TimeoutError" || code === "ETIMEDOUT")
+    return new PageError("The website took too long to respond. Try again in a moment.", true);
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN")
+    return new PageError("DNS lookup failed. Check the website address and try again.", code === "EAI_AGAIN");
+  if (code && ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ERR_STREAM_PREMATURE_CLOSE", "ENETUNREACH"].includes(code))
+    return new PageError("The connection to the website failed. Try again shortly.", true);
+  if (code && /CERT|TLS|SSL/.test(code)) return new PageError("The website’s HTTPS certificate or secure connection could not be verified.");
+  if (error instanceof Error && /Unsupported|Invalid URL/.test(error.message))
+    return new PageError("Enter a public business website that stays on the same domain.");
+  return new PageError("Could not read the website. Check the address or enter your details manually.");
+}
+
+export async function readWebsiteBody(source: Readable, encoding: string, limit: number, signal: AbortSignal) {
+  const parts: Buffer[] = [];
+  let size = 0;
+  const sink = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      size += chunk.length;
+      if (size > limit) return done(new PageError("The website response exceeds the size limit. Try a smaller page."));
+      parts.push(chunk);
+      done();
+    },
+  });
+  const decoder = encoding === "gzip" ? createGunzip() : encoding === "br" ? createBrotliDecompress() :
+    encoding === "deflate" ? createInflate() : null;
+  if (decoder) await pipeline(source, decoder, sink, { signal });
+  else if (!encoding || encoding === "identity") await pipeline(source, sink, { signal });
+  else {
+    source.destroy();
+    throw new PageError("The website uses an unsupported compression format.");
+  }
+  return Buffer.concat(parts);
 }
 
 // Keep the original host and certificate check, but connect only to the
@@ -67,7 +112,7 @@ async function readResource(
           Accept: allowImage
             ? "image/png,image/jpeg,image/webp,text/html"
             : "text/html",
-          "Accept-Encoding": "identity",
+          "Accept-Encoding": "gzip, deflate, br",
         },
       },
       (res) => {
@@ -100,23 +145,13 @@ async function readResource(
         const image = allowImage && /^image\/(png|jpeg|webp)\b/i.test(mime);
         if (status !== 200 || (!image && !/^text\/html\b/i.test(mime))) {
           res.destroy();
-          reject(Error("Page unavailable"));
+          reject(status === 200 ? new PageError("This address did not return an HTML webpage.") :
+            new PageError(`The website returned HTTP ${status}. Check the address or try again later.`, [408, 500, 502, 503, 504].includes(status)));
           return;
         }
-        const parts: Buffer[] = [];
-        let size = 0;
-        res.on("error", reject);
-        res.on("data", (part: Buffer) => {
-          size += part.length;
-          if (size > (image ? 8 * 1024 * 1024 : 750000)) {
-            res.destroy(Error("Too large"));
-            return;
-          }
-          parts.push(part);
-        });
-        res.on("end", () =>
-          resolve({ buffer: Buffer.concat(parts), url, image }),
-        );
+        readWebsiteBody(res, res.headers["content-encoding"]?.trim().toLowerCase() || "",
+          image ? 8 * 1024 * 1024 : 750000, signal)
+          .then(buffer => resolve({ buffer, url, image }), reject);
       },
     );
     req.on("error", reject);
@@ -262,12 +297,13 @@ export function parseSite(html: string, url: URL) {
     colour,
   };
 }
-export async function discoverWebsite(input: string, fetchPage = read) {
+export async function discoverWebsite(input: string, fetchPage = read, warnings: string[] = []) {
   const first = websiteUrl(input);
   const pages: ReturnType<typeof parseSite>[] = [];
   const seen = new Set<string>();
   const queue = [first.href];
-  const until = Date.now() + 20000;
+  const until = Date.now() + 47000;
+  let partial = false;
   while (queue.length && seen.size < 6 && Date.now() < until) {
     const content = pages.map((p) => p.text).join(" ");
     const missing = [
@@ -286,18 +322,31 @@ export async function discoverWebsite(input: string, fetchPage = read) {
     const [href] = queue.splice(idx, 1);
     seen.add(href);
     try {
-      const page = await fetchPage(
-        websiteUrl(href, first.hostname),
-        AbortSignal.timeout(Math.min(5500, Math.max(1, until - Date.now()))),
-      );
+      const url = websiteUrl(href, first.hostname);
+      const page = await (async () => {
+        for (let attempt = 0; ; attempt++) {
+          const remaining = until - Date.now();
+          if (remaining <= 0) throw new DOMException("Deadline exceeded", "TimeoutError");
+          try {
+            return await fetchPage(url, AbortSignal.timeout(Math.min(15000, remaining)));
+          } catch (error) {
+            const failure = websiteFailure(error);
+            const wait = 300 * 2 ** attempt;
+            if (!failure.transient || attempt >= 2 || Date.now() + wait >= until) throw failure;
+            await delay(wait);
+          }
+        }
+      })();
       const parsed = parseSite(page.html, page.url);
       pages.push(parsed);
       for (const link of parsed.links)
         if (!seen.has(link) && !queue.includes(link) && queue.length < 50)
           queue.push(link);
-    } catch {
-      if (!pages.length) throw Error("Website unavailable");
+    } catch (error) {
+      if (!pages.length) throw websiteFailure(error);
+      partial = true;
     }
   }
+  if (partial) warnings.push("Some pages could not be read. Review the imported details and complete any missing fields.");
   return pages;
 }

@@ -44,6 +44,6 @@ function createPrismaClient() {
 
 // Reuse the client across hot reloads and warm serverless invocations on the same instance.
 const cached = globalForPrisma.prisma;
-export const prisma = cached?.onboardingWorkspace ? cached : createPrismaClient();
+export const prisma = cached?.renderJob ? cached : createPrismaClient();
 
 globalForPrisma.prisma = prisma;

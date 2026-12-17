@@ -1,3 +1,5 @@
+import { withBusinessState } from "@/lib/services/onboarding/business-state";
+import { assertSetupOpen, identityFields, BusinessPolicyError } from "@/lib/services/onboarding/business-policy";
 import { z } from "zod";
 import { readStoredDraft } from "@/lib/services/onboarding/workspace";
 import { AuthError, requireSession } from "@/lib/auth";
@@ -12,7 +14,7 @@ import {
   type Draft,
 } from "@/lib/services/onboarding/profile";
 import { validateOnboardingFields } from "@/lib/services/onboarding/validation";
-import { discoverWebsite } from "@/lib/services/onboarding/website";
+import { discoverWebsite, websiteFailure } from "@/lib/services/onboarding/website";
 import {
   extractProfileSuggestions,
   generateAdContent,
@@ -21,8 +23,10 @@ import {
 import { requireEntitlement } from "@/lib/entitlements";
 import { runBradleyFilter } from "@/lib/services/ads/bradley";
 import { randomUUID } from "node:crypto";
+import {syncIdentity} from "@/lib/services/brand/identity";
 
 export const runtime = "nodejs";
+export const maxDuration = 90;
 export const dynamic = "force-dynamic";
 const byOwner = (userId: string) => ({ where: { userId } });
 const input = z.discriminatedUnion("action", [
@@ -40,10 +44,7 @@ const input = z.discriminatedUnion("action", [
 export async function GET() {
   try {
     const { id: userId } = await requireSession();
-    const [workspace, business] = await Promise.all([
-      prisma.onboardingWorkspace.findUnique(byOwner(userId)),
-      prisma.businessProfile.findUnique(byOwner(userId)),
-    ]);
+    const { workspace, business } = await withBusinessState(prisma, userId, async (_tx, state) => state);
     const ad = workspace?.creativeId
       ? await prisma.adCreative.findFirst({
           where: { id: workspace.creativeId, userId },
@@ -61,7 +62,7 @@ export async function GET() {
       reply: workspace?.reply,
     });
   } catch (e) {
-    if (e instanceof AuthError) return handleApiError(e);
+    if (e instanceof AuthError || e instanceof BusinessPolicyError) return handleApiError(e);
     const code =
       e instanceof Error &&
       "code" in e &&
@@ -83,10 +84,14 @@ async function analyse(draft: Draft) {
   const values: Partial<Profile> = {},
     sources: Draft["sources"] = {};
   const warnings: string[] = [];
-  const pages =
-    method === "website"
-      ? await discoverWebsite(form.website).catch(() => [])
-      : [];
+  let pages: Awaited<ReturnType<typeof discoverWebsite>> = [];
+  if (method === "website") {
+    try {
+      pages = await discoverWebsite(form.website, undefined, warnings);
+    } catch (error) {
+      return jsonError(websiteFailure(error).message, 422);
+    }
+  }
   const home = pages[0];
   if (method === "website" && !home)
     return jsonError(
@@ -157,30 +162,29 @@ export async function POST(req: Request) {
     const { id: userId } = await requireSession();
     const data = input.parse(await req.json());
     const owner = byOwner(userId);
-    const state = await prisma.onboardingWorkspace.findUnique(owner);
+    const snapshot = await withBusinessState(prisma, userId, async (_tx, state) => state);
+    const state = snapshot.workspace;
     if (
       data.action === "save" ||
       data.action === "confirm" ||
       data.action === "analyse"
     ) {
-      if (state?.confirmedAt)
-        return jsonError(
-          "Setup is complete. Manage your profile in Settings.",
-          409,
-        );
-      if (data.action === "analyse") return await analyse(data.draft);
+      assertSetupOpen(snapshot.business, state?.confirmedAt);
+      if (data.action === "analyse") {
+        const result = await analyse(data.draft);
+        await withBusinessState(prisma, userId, async (_tx, current) => {
+          assertSetupOpen(current.business, current.workspace?.confirmedAt);
+        });
+        return result;
+      }
       if (data.action === "save") {
-        const draft = JSON.stringify(data.draft);
-        await prisma.onboardingWorkspace.upsert({
-          ...owner,
-          create: { userId, draft },
-          update: {},
+        await withBusinessState(prisma, userId, async (tx, current) => {
+          assertSetupOpen(current.business, current.workspace?.confirmedAt);
+          const draft = JSON.stringify(data.draft);
+          await tx.onboardingWorkspace.upsert({
+            ...owner, create: { userId, draft }, update: { draft },
+          });
         });
-        const saved = await prisma.onboardingWorkspace.updateMany({
-          where: { userId, confirmedAt: null },
-          data: { draft },
-        });
-        if (!saved.count) return jsonError("Profile already confirmed.", 409);
         return jsonOk({ saved: true });
       }
       const f = data.draft.form;
@@ -199,13 +203,13 @@ export async function POST(req: Request) {
       const profile = {
         ...details,
         industryOther: f.industry === "Other" ? f.industryOther : null,
-        brandColors: JSON.stringify({ primary, secondary }),
+        brandColors: JSON.stringify({ primary, secondary, identity: syncIdentity(data.draft.identity, primary, secondary, f.logoUrl) }),
         onboardingComplete: true,
         onboardingStep: 4,
       };
-      const business = await prisma.$transaction(async (tx) => {
-        const locked = await tx.businessProfile.findUnique(owner);
-        if (locked?.onboardingComplete) return null;
+      const business = await withBusinessState(prisma, userId, async (tx, current) => {
+        assertSetupOpen(current.business, current.workspace?.confirmedAt);
+        const identity = identityFields(f.website, f.businessName);
         await tx.onboardingWorkspace.upsert({
           ...owner,
           create: { userId, confirmedAt: new Date() },
@@ -213,16 +217,11 @@ export async function POST(req: Request) {
         });
         return tx.businessProfile.upsert({
           ...owner,
-          create: { userId, ...profile },
-          update: profile,
+          create: { userId, ...profile, ...identity },
+          update: { ...profile, ...identity },
         });
       });
-      return business
-        ? jsonOk({ business })
-        : jsonError(
-            "Profile already confirmed. Reload to open your workspace.",
-            409,
-          );
+      return jsonOk({ business });
     }
     const business = await prisma.businessProfile.findUnique(owner);
     if (!business?.onboardingComplete || !state?.confirmedAt)

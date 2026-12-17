@@ -69,62 +69,6 @@ export function recommendStrategies(input: {
   });
 }
 
-function mockVariation(
-  strategy: StrategyRecommendation,
-  business: {
-    businessName: string;
-    industry: string;
-    location?: string | null;
-    brandTone: string;
-  },
-  brief: GenerateAdBrief
-): GeneratedVariation {
-  const loc = brief.location || business.location || "your area";
-  const usp = brief.usp || business.businessName;
-  const hook =
-    strategy.hookType === "urgency"
-      ? `Limited spots this week at ${business.businessName}`
-      : strategy.hookType === "social_proof"
-        ? `Locals in ${loc} choose ${business.businessName}`
-        : `${usp} — starting with one clear next step`;
-
-  const headline = hook.slice(0, 55);
-  const primaryText = [
-    hook + ".",
-    "",
-    `${business.businessName} helps ${business.industry.toLowerCase()} customers with a ${strategy.angle.toLowerCase()} approach.`,
-    brief.usp ? `What sets us apart: ${brief.usp}.` : "Friendly team. Clear next steps.",
-    "",
-    "Tap Learn More to get started today.",
-  ].join("\n");
-
-  const bradley = runBradleyFilter({
-    headline,
-    primaryText,
-    description: `${business.businessName} · ${business.industry}`,
-    cta: "Learn More",
-    industry: business.industry,
-    mode: "generate",
-  });
-
-  return {
-    strategyName: strategy.name,
-    marketingAngle: strategy.angle,
-    hookType: strategy.hookType,
-    hook,
-    headline,
-    primaryText,
-    description: `${business.businessName} · ${loc}`,
-    cta: "Learn More",
-    creativeConcept: `${strategy.hookType} creative featuring real ${business.industry.toLowerCase()} context`,
-    visualDirection: "Authentic lifestyle photography, brand colours, clear CTA button",
-    complianceScore: bradley.score,
-    complianceStatus: bradley.status,
-    complianceNotes: bradley.notes.join(" "),
-    policyChecks: bradley.policyChecks,
-  };
-}
-
 export async function runResearchPoweredGenerate(input: {
   userId: string;
   brief: GenerateAdBrief;
@@ -241,9 +185,12 @@ export async function runResearchPoweredGenerate(input: {
         policyChecks: bradley.policyChecks.length ? bradley.policyChecks : generated.policyChecks || [],
       });
     } catch {
-      variations.push(mockVariation(strategy, business, input.brief));
+      // Keep successful strategies and report unavailable ones separately.
+      continue;
     }
   }
+
+  if (!variations.length) throw Error("Ad generation is unavailable. Your brief is unchanged. Check the AI connection and retry.");
 
   // Distinctness: if two share strategy names, suffix
   const nameCounts = new Map<string, number>();
@@ -313,6 +260,7 @@ export async function runResearchPoweredGenerate(input: {
   }
 
   return {
+    failedCount: selectedStrategies.length - variations.length,
     variations,
     creatives: saved,
     researchContext,

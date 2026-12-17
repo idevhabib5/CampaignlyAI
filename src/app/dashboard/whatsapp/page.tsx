@@ -12,12 +12,14 @@ import {
   RefreshCw,
   MessageSquarePlus,
   MessageCirclePlus,
+  Megaphone,
   Trash2,
   Eraser,
 } from "lucide-react";
 import { EmptyState, ProfileMenu, StatusBadge, useDashboardChrome } from "@/components/ui";
 import { parseJson } from "@/lib/utils";
 import { LeadInsightsDrawer } from "./lead-insights-drawer";
+import { WhatsAppCampaignDialog } from "./campaigns-dialog";
 
 function looksLikePhone(value: string) {
   const digits = value.replace(/\D/g, "");
@@ -74,6 +76,7 @@ type Conversation = {
     id: string;
     name: string;
     phone: string | null;
+    source?: string;
     status: string;
     optIn?: boolean;
     doNotContact?: boolean;
@@ -163,6 +166,8 @@ export default function WhatsAppPage() {
   const [opsOpen, setOpsOpen] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [inboxQuery, setInboxQuery] = useState("");
+  const [chatFilter, setChatFilter] = useState<"all" | "inbound" | "outbound">("all");
+  const [campaignDialogOpen, setCampaignDialogOpen] = useState(false);
   const [startingChat, setStartingChat] = useState(false);
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [messageMenuId, setMessageMenuId] = useState<string | null>(null);
@@ -235,13 +240,23 @@ export default function WhatsAppPage() {
 
   const filtered = useMemo(() => {
     const q = inboxQuery.trim().toLowerCase();
-    if (!q) return conversations;
-    return conversations.filter(
-      (c) =>
-        c.lead.name.toLowerCase().includes(q) ||
-        (c.lead.phone || "").toLowerCase().includes(q)
-    );
-  }, [conversations, inboxQuery]);
+    return conversations.filter((conversation) => {
+      const first = conversation.messages[0];
+      const direction = first?.direction === "inbound"
+        ? "inbound"
+        : first?.direction === "outbound" || conversation.lead.source?.includes("outbound") || conversation.lead.source === "whatsapp_excel_import"
+          ? "outbound"
+          : "inbound";
+      const matchesDirection = chatFilter === "all" || direction === chatFilter;
+      const matchesQuery = !q || conversation.lead.name.toLowerCase().includes(q) || (conversation.lead.phone || "").toLowerCase().includes(q);
+      return matchesDirection && matchesQuery;
+    });
+  }, [conversations, inboxQuery, chatFilter]);
+
+  useEffect(() => {
+    if (activeId && filtered.some((conversation) => conversation.id === activeId)) return;
+    setActiveId(filtered[0]?.id || null);
+  }, [activeId, filtered]);
 
   const persistedScoring = useMemo(() => {
     if (!active?.scoringBreakdown) return null;
@@ -537,8 +552,11 @@ export default function WhatsAppPage() {
           <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(16rem,22rem)_1fr]">
             {/* Inbox */}
             <div className="flex min-h-0 flex-col border-r border-[var(--line)] bg-white">
-              <div className="shrink-0 border-b border-[var(--line)] bg-[#f0f5f4] px-3 py-2.5 text-sm font-semibold text-teal-950">
-                Chats
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] bg-[#f0f5f4] px-3 py-2.5">
+                <span className="text-sm font-semibold text-teal-950">Chats</span>
+                <button type="button" onClick={() => setCampaignDialogOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand)] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--brand-dark)]">
+                  <Megaphone className="h-3.5 w-3.5" /> New AI campaign
+                </button>
               </div>
               <div className="shrink-0 space-y-2 border-b border-[var(--line)] p-2.5">
                 <form
@@ -554,6 +572,13 @@ export default function WhatsAppPage() {
                     onChange={(e) => setInboxQuery(e.target.value)}
                   />
                 </form>
+                <div className="flex gap-1 rounded-lg bg-white p-1 ring-1 ring-teal-100" role="group" aria-label="Filter conversations">
+                  {(["all", "inbound", "outbound"] as const).map((filter) => (
+                    <button key={filter} type="button" aria-pressed={chatFilter === filter} onClick={() => setChatFilter(filter)} className={`flex-1 rounded-md px-2 py-1.5 text-xs font-semibold capitalize ${chatFilter === filter ? "bg-teal-100 text-teal-950" : "text-teal-700/70 hover:bg-teal-50"}`}>
+                      {filter}
+                    </button>
+                  ))}
+                </div>
                 {phoneStartCandidate && (
                   <button
                     type="button"
@@ -576,7 +601,7 @@ export default function WhatsAppPage() {
                       description={
                         conversations.length === 0
                           ? "Type a phone number above (with country code) to start a chat, or wait for inbound messages."
-                          : "Try another name or number."
+                          : "Try another name or number, or switch the conversation filter."
                       }
                     />
                   </div>
@@ -860,6 +885,12 @@ export default function WhatsAppPage() {
           </div>
         )}
       </div>
+      {campaignDialogOpen && <WhatsAppCampaignDialog
+        onClose={() => setCampaignDialogOpen(false)}
+        onSent={(message) => { setNotice(message); void load(); }}
+        connected={Boolean(connection?.connected)}
+        displayNumber={cloudNumber}
+      />}
     </div>
   );
 }

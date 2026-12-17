@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Readable } from "node:stream";
+import { gzipSync, brotliCompressSync, deflateSync } from "node:zlib";
 import { initialDraft, mergeSuggestions, draftSchema } from "./profile";
 import {
   websiteUrl,
   publicAddress,
   discoverWebsite,
+  readWebsiteBody,
   parseSite,
 } from "./website";
 
@@ -77,12 +80,39 @@ const links = Array.from(
 ).join("");
 test("limits discovery to six attempts even with partial failures", async () => {
   let count = 0;
+  const warnings: string[] = [];
   const pages = await discoverWebsite("example.com", async (url) => {
     if (++count === 2) throw Error("unavailable");
     return { url, html: links };
-  });
+  }, warnings);
+  assert.match(warnings[0], /Some pages/);
   assert.equal(count, 6);
   assert.equal(pages.length, 5);
+});
+test("temporary timeouts recover on the third attempt", async () => {
+  let calls = 0;
+  const pages = await discoverWebsite("example.com", async url => {
+    if (++calls < 3) throw new DOMException("Timed out", "TimeoutError");
+    return { url, html: "<title>Recovered</title>" };
+  });
+  assert.equal(pages[0].title, "Recovered");
+  assert.equal(calls, 3);
+});
+test("permanent DNS failures give a specific message without retrying", async () => {
+  let calls = 0;
+  await assert.rejects(discoverWebsite("example.com", async () => {
+    calls++;
+    throw Object.assign(Error("lookup"), { code: "ENOTFOUND" });
+  }), /DNS lookup failed/);
+  assert.equal(calls, 1);
+});
+test("compression preserves HTML and applies the limit after decompression", async () => {
+  const html = Buffer.from("<p>" + "example".repeat(500) + "</p>");
+  for (const [encoding, bytes] of [["gzip", gzipSync(html)], ["br", brotliCompressSync(html)], ["deflate", deflateSync(html)]] as const) {
+    const read = (limit: number) => readWebsiteBody(Readable.from([bytes]), encoding, limit, new AbortController().signal);
+    assert.deepEqual(await read(html.length), html);
+    await assert.rejects(read(100), /size limit/);
+  }
 });
 test("stops once the homepage answers all discovery questions", async () => {
   const pages = await discoverWebsite("example.com", async (url) => ({

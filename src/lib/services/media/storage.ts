@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile, unlink, readFile } from "node:fs/promises";
 import path from "node:path";
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { stat } from "node:fs/promises";
 
-const LOCAL_DIR = process.env.MEDIA_LOCAL_DIR || "public/uploads";
+const localDir = () => path.resolve(process.cwd(), process.env.MEDIA_LOCAL_DIR || "public/uploads");
 
 export function isS3Configured() {
   if (process.env.USE_MOCK_S3 === "true") return false;
@@ -51,6 +53,7 @@ export async function putObject(input: {
   key: string;
   body: Buffer;
   contentType: string;
+  signal?: AbortSignal;
 }): Promise<{ url: string; storageKey: string; mode: "s3" | "local" }> {
   const mode = getStorageMode();
   if (mode === "s3") {
@@ -61,7 +64,7 @@ export async function putObject(input: {
         Key: input.key,
         Body: input.body,
         ContentType: input.contentType,
-      })
+      }), { abortSignal: input.signal }
     );
     const base = process.env.S3_PUBLIC_BASE_URL || `https://${bucket}.s3.amazonaws.com`;
     return {
@@ -71,13 +74,13 @@ export async function putObject(input: {
     };
   }
 
-  const absDir = path.join(process.cwd(), LOCAL_DIR);
+  const absDir = path.join(localDir());
   await mkdir(absDir, { recursive: true });
   // Flatten key and force extension to match bytes (Sharp writes JPEG even when source was PNG)
   const flat = input.key.replace(/^uploads\//, "").replace(/\//g, "_");
   const filename = withCorrectExtension(flat, input.contentType);
   const absPath = path.join(absDir, filename);
-  await writeFile(absPath, input.body);
+  await writeFile(absPath, input.body, { signal: input.signal });
   // Relative URL so previews work on any host/port (not locked to NEXT_PUBLIC_APP_URL)
   const publicPath = `/uploads/${filename}`;
   return {
@@ -91,11 +94,11 @@ export async function deleteObject(storageKey: string | null | undefined) {
   if (!storageKey) return;
   if (storageKey.startsWith("local:")) {
     const filename = storageKey.slice("local:".length);
-    const absPath = path.join(process.cwd(), LOCAL_DIR, filename);
+    const absPath = path.join(localDir(), filename);
     try {
       await unlink(absPath);
-    } catch {
-      /* already gone */
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     return;
   }
@@ -112,7 +115,7 @@ export async function deleteObject(storageKey: string | null | undefined) {
 export async function readObjectBuffer(storageKey: string | null | undefined, url: string): Promise<Buffer> {
   if (storageKey?.startsWith("local:")) {
     const filename = storageKey.slice("local:".length);
-    return readFile(path.join(process.cwd(), LOCAL_DIR, filename));
+    return readFile(path.join(localDir(), filename));
   }
   if (url.startsWith("http://") || url.startsWith("https://")) {
     const res = await fetch(url);
@@ -122,14 +125,58 @@ export async function readObjectBuffer(storageKey: string | null | undefined, ur
   // Relative /uploads path
   if (url.includes("/uploads/")) {
     const filename = url.split("/uploads/").pop()!;
-    return readFile(path.join(process.cwd(), LOCAL_DIR, filename.split("?")[0]));
+    return readFile(path.join(localDir(), filename.split("?")[0]));
   }
   throw new Error("Unable to resolve media bytes for processing");
 }
 
 export function makeStorageKey(userId: string, filename: string) {
   const safe = filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
-  return `uploads/${userId}/${Date.now()}-${safe}`;
+  return `uploads/${userId}/${randomUUID()}-${safe}`;
+}
+
+/** Worker input is a stored object key, never an arbitrary remote URL. */
+export async function readStoredObject(storageKey: string, maxBytes: number, signal: AbortSignal): Promise<Buffer> {
+  signal.throwIfAborted();
+  if (storageKey.startsWith("local:")) {
+    const filename = storageKey.slice(6);
+    if (!filename || filename !== path.basename(filename) || /[\\/]/.test(filename) || filename === "..") throw Error("Invalid local media key.");
+    const file = path.join(localDir(), filename);
+    if ((await stat(file)).size > maxBytes) throw Error("Stored media exceeds the size limit.");
+    const buffer = await readFile(file, { signal });
+    if (buffer.length > maxBytes) throw Error("Stored media exceeds the size limit.");
+    return buffer;
+  }
+  if (!isS3Configured() || !storageKey.startsWith("uploads/") || storageKey.includes("..")) throw Error("Shared media storage is unavailable.");
+  const object = await getS3().send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET!, Key: storageKey }), { abortSignal: signal });
+  if (!object.Body || (object.ContentLength || 0) > maxBytes) throw Error("Stored media is missing or too large.");
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of object.Body as AsyncIterable<Uint8Array>) {
+    signal.throwIfAborted(); size += part.length;
+    if (size > maxBytes) throw Error("Stored media exceeds the size limit.");
+    parts.push(Buffer.from(part));
+  }
+  return Buffer.concat(parts);
+}
+
+/** Predict stable artifact references before uploading so abandoned jobs can clean up. */
+export function storedKeyForRender(key: string) {
+  return getStorageMode() === "s3" ? key : "local:" + key.replace(/^uploads\//, "").replace(/\//g, "_");
+}
+
+export function captionStorageKey(url: string, userId: string) {
+  if (url.startsWith("/uploads/")) {
+    const filename = url.slice("/uploads/".length);
+    if (filename !== path.basename(filename) || !filename.startsWith(userId + "_") || !filename.endsWith(".vtt")) throw Error("Invalid caption storage reference.");
+    return "local:" + filename;
+  }
+  const base = process.env.S3_PUBLIC_BASE_URL || `https://${process.env.S3_BUCKET}.s3.amazonaws.com`;
+  const prefix = base.replace(/\/$/, "") + "/";
+  if (!isS3Configured() || !url.startsWith(prefix)) throw Error("Captions must be stored in the configured media storage.");
+  const key = url.slice(prefix.length);
+  if (!key.startsWith(`uploads/${userId}/`) || !key.endsWith(".vtt") || key.includes("..")) throw Error("Invalid caption storage reference.");
+  return key;
 }
 
 /** Fix broken previews: absolute localhost URLs + JPEG bytes saved as .png */
@@ -156,14 +203,14 @@ export async function repairLocalAssetUrl(asset: {
   if (storageKey?.startsWith("local:")) {
     const { rename } = await import("node:fs/promises");
     const oldName = storageKey.slice("local:".length);
-    const absOld = path.join(process.cwd(), LOCAL_DIR, oldName);
+    const absOld = path.join(localDir(), oldName);
     try {
       const buf = await readFile(absOld);
       const isJpeg = buf[0] === 0xff && buf[1] === 0xd8;
       const isPng = buf[0] === 0x89 && buf[1] === 0x50;
       if (isJpeg && /\.png$/i.test(oldName)) {
         const newName = oldName.replace(/\.png$/i, ".jpg");
-        const absNew = path.join(process.cwd(), LOCAL_DIR, newName);
+        const absNew = path.join(localDir(), newName);
         await rename(absOld, absNew);
         storageKey = `local:${newName}`;
         url = `/uploads/${newName}`;

@@ -129,6 +129,7 @@ export function ProfileMenu({
 const ownerLinks = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/dashboard/ads", label: "Ads", icon: Sparkles },
+  { href: "/dashboard/draft-ads", label: "Draft Ads", icon: ImageIcon },
   { href: "/dashboard/ads/research", label: "Ad Intel", icon: BookOpen },
   { href: "/dashboard/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/dashboard/media", label: "Media", icon: ImageIcon },

@@ -157,17 +157,53 @@ export async function fetchPhoneNumberProfile(
 
 export async function listMessageTemplates(wabaId?: string) {
   const id = (wabaId || getConfiguredWabaId()).trim();
-  if (!id || !isLiveWhatsAppCloudEnabled()) return [];
+  if (!isLiveWhatsAppCloudEnabled()) {
+    return [
+      {
+        name: "campaignly_demo_offer",
+        status: "APPROVED",
+        language: "en_US",
+        category: "MARKETING",
+        body: "Hi {{1}}, we have a special offer for you: {{2}}",
+        parameterCount: 2,
+        headerFormat: "",
+        headerHasVariables: false,
+        unsupportedComponents: false,
+      },
+    ];
+  }
+  if (!id) return [];
   const token = env("WHATSAPP_TOKEN");
   const res = await fetch(
-    graphUrl(`${id}/message_templates?limit=50&fields=name,status,language`),
+    graphUrl(`${id}/message_templates?limit=100&fields=name,status,language,category,components`),
     { headers: { Authorization: `Bearer ${token}` } }
   );
   const data = (await res.json().catch(() => ({}))) as {
-    data?: Array<{ name: string; status: string; language: string }>;
+    data?: Array<{
+      name: string;
+      status: string;
+      language: string;
+      category?: string;
+      components?: Array<{ type?: string; text?: string; format?: string }>;
+    }>;
   };
   if (!res.ok) return [];
-  return data.data || [];
+  return (data.data || []).map((template) => {
+    const body = template.components?.find((component) => component.type === "BODY")?.text || "";
+    const header = template.components?.find((component) => component.type === "HEADER");
+    const indexes = Array.from(body.matchAll(/\{\{(\d+)\}\}/g), (match) => Number(match[1]));
+    return {
+      name: template.name,
+      status: template.status,
+      language: template.language,
+      category: template.category || "",
+      body,
+      parameterCount: indexes.length ? Math.max(...indexes) : 0,
+      headerFormat: header?.format || "",
+      headerHasVariables: Boolean(header?.text && /\{\{\d+\}\}/.test(header.text)),
+      unsupportedComponents: (template.components || []).some((component) => !["BODY", "HEADER", "FOOTER"].includes(component.type || "")),
+    };
+  });
 }
 
 export async function sendCloudText(params: {

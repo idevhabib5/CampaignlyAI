@@ -404,7 +404,7 @@ export async function startChatByPhone(userId: string, rawPhone: string) {
         phone,
         status: "NEW",
         source: "whatsapp_outbound_start",
-        optIn: true,
+        optIn: false,
       },
       include: { conversation: true },
     });

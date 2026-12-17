@@ -953,3 +953,32 @@ export async function extractProfileSuggestions(content:string,industries:readon
  });
  return parseJsonLoose(text);
 }
+
+/** Bounded storyboard JSON call: shared provider configuration, no SDK retries.
+ * The planner owns validation, one correction attempt and its total deadline. */
+export async function generateStoryboardJson(input: { system: string; user: string; signal: AbortSignal }) {
+  const config = getAiRuntimeConfig();
+  if (!config.live) throw Error("Live AI is unavailable.");
+  if (getGeminiKey()) {
+    try {
+      const signal = AbortSignal.any([input.signal, AbortSignal.timeout(18000)]);
+      const model = new GoogleGenerativeAI(getGeminiKey()).getGenerativeModel({
+        model: config.geminiModel, systemInstruction: input.system,
+        generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 6000 },
+      });
+      const response = await model.generateContent(input.user, { signal, timeout: 18000 });
+      return { text: response.response.text(), source: "gemini", model: config.geminiModel };
+    } catch { if (input.signal.aborted) throw Error("Storyboard planning timed out."); }
+  }
+  if (getGroqKey()) {
+    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(18000)]);
+    const groq = new Groq({ apiKey: getGroqKey(), maxRetries: 0, timeout: 18000 });
+    const response = await groq.chat.completions.create({
+      model: config.groqModel, temperature: 0.2, max_completion_tokens: 6000,
+      response_format: { type: "json_object" },
+      messages: [{ role: "system", content: input.system }, { role: "user", content: input.user }],
+    }, { signal });
+    return { text: response.choices[0]?.message?.content || "", source: "groq", model: config.groqModel };
+  }
+  throw Error("AI could not return a storyboard. Try again later.");
+}

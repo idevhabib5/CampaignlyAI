@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { identitySchema, type Identity } from "../brand/identity";
 import {
   BRAND_TONES,
   BRAND_FONTS,
@@ -37,6 +38,7 @@ export const choices: Partial<
 export const steps = ["Choose", "Details", "Review", "Workspace"];
 export type Method = "website" | "describe" | "guided";
 export type Draft = {
+  identity?: Identity;
   step: number;
   method: Method;
   description: string;
@@ -85,6 +87,7 @@ export function initialDraft(
   };
 }
 export const draftSchema = z.object({
+  identity: identitySchema.optional(),
   step: z.number().int().min(0).max(2),
   method: z.enum(["website", "describe", "guided"]),
   description: z.string().max(6000),

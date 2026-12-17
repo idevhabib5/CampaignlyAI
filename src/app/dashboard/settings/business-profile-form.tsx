@@ -11,8 +11,12 @@ import {
 } from "@/lib/utils";
 import { LocationSearchInput } from "@/components/onboarding/location-search-input";
 import { LogoUploadField } from "@/components/onboarding/logo-upload-field";
+import { BrandInspector } from "@/components/onboarding/brand-inspector";
+import { identitySchema,syncIdentity,type Identity } from "@/lib/services/brand/identity";
 
 type Business = {
+  identityLocked: boolean;
+  identityReviewReason: string | null;
   businessName: string;
   industry: string;
   industryOther?: string | null;
@@ -47,7 +51,9 @@ export function BusinessProfileForm({
   aiMode: string;
 }) {
   const router = useRouter();
-  const colors = parseJson<{ primary?: string; secondary?: string }>(initial?.brandColors, {});
+  const [locked, setLocked] = useState(initial?.identityLocked ?? false);
+  const colors = parseJson<{ primary?: string; secondary?: string; identity?:unknown }>(initial?.brandColors, {})||{};
+  const [identity,setIdentity]=useState<Identity|undefined>(()=>identitySchema.safeParse(colors.identity).data);
   const [colorsTouched, setColorsTouched] = useState(
     Boolean(colors.primary || colors.secondary)
   );
@@ -71,10 +77,12 @@ export function BusinessProfileForm({
     parseJson(initial?.aiRecommendations, null)
   );
   const [saving, setSaving] = useState(false);
+  const [applying,setApplying]=useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   async function submit(refreshRecommendations: boolean) {
+    if(applying)return;
     if (form.businessName.trim().length < 2) {
       setError("Business name is required.");
       return;
@@ -105,14 +113,16 @@ export function BusinessProfileForm({
           brandColors: JSON.stringify({
             primary: form.primaryColor,
             secondary: form.secondaryColor,
+            identity:syncIdentity(identity,form.primaryColor,form.secondaryColor,form.logoUrl),
           }),
-          logoUrl: form.logoUrl || undefined,
+          logoUrl: form.logoUrl,
           complete: true,
           refreshRecommendations,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Save failed");
+      setLocked(Boolean(data.business?.identityLockedAt || data.business?.onboardingComplete));
       setRecs(parseJson(data.business?.aiRecommendations, null));
       setMessage(
         refreshRecommendations
@@ -148,6 +158,11 @@ export function BusinessProfileForm({
         </div>
       </div>
 
+      {locked && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+        This account is linked to one business. Its name and website domain are locked;
+        you can still update services, location and branding. Identity corrections require review.
+        {initial?.identityReviewReason && <span className="mt-1 block">{initial.identityReviewReason}</span>}
+      </p>}
       {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
       {message && (
         <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{message}</div>
@@ -158,6 +173,8 @@ export function BusinessProfileForm({
         <input
           className="input"
           required
+          readOnly={locked}
+          aria-readonly={locked}
           value={form.businessName}
           onChange={(e) => setForm({ ...form, businessName: e.target.value })}
         />
@@ -266,12 +283,21 @@ export function BusinessProfileForm({
           <label className="label">Website</label>
           <input
             className="input"
+            readOnly={locked}
+            aria-readonly={locked}
             value={form.website}
             onChange={(e) => setForm({ ...form, website: e.target.value })}
           />
         </div>
       </div>
 
+      <BrandInspector website={form.website} identity={identity} onApplying={setApplying} onChange={(next,logo,apply)=>{
+        setIdentity(next);
+        if(apply){
+          setColorsTouched(true);
+          setForm(old=>({...old,logoUrl:logo||old.logoUrl,primaryColor:next.colors.primary?.hex||old.primaryColor,secondaryColor:next.colors.accent?.hex||old.secondaryColor}));
+        }
+      }}/>
       <LogoUploadField
         logoUrl={form.logoUrl}
         colorsLocked={colorsTouched}
@@ -310,7 +336,7 @@ export function BusinessProfileForm({
           </div>
         </div>
         <div>
-          <label className="label">Secondary color</label>
+          <label className="label">Accent color</label>
           <div className="flex gap-2">
             <input
               type="color"
@@ -370,13 +396,13 @@ export function BusinessProfileForm({
       )}
 
       <div className="flex flex-wrap gap-2">
-        <button className="btn-primary" disabled={saving}>
-          {saving ? "Saving..." : "Save profile"}
+        <button className="btn-primary" disabled={saving||applying}>
+          {saving ? "Saving..." : "Save Brand Identity & Profile"}
         </button>
         <button
           type="button"
           className="btn-secondary"
-          disabled={saving}
+          disabled={saving||applying}
           onClick={() => submit(true)}
         >
           Save + refresh AI tips

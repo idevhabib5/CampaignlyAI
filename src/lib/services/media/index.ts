@@ -1,3 +1,4 @@
+import { inspectMedia } from "./inspect";
 /**
  * Module 3 — AI Media Editing orchestration
  * Storage: S3 or local public/uploads
@@ -66,55 +67,23 @@ export async function uploadMediaFile(input: {
   filename: string;
   mimeType: string;
   buffer: Buffer;
-}): Promise<{
-  filename: string;
-  mimeType: string;
-  mediaType: "image" | "video";
-  url: string;
-  storageKey: string;
-  width: number;
-  height: number;
-  durationSec?: number;
-  source: string;
-  notes: string;
-}> {
-  assertAllowedMime(input.mimeType);
-  if (input.buffer.length > 25 * 1024 * 1024) {
-    throw new Error("File too large (max 25MB).");
+}) {
+  const inspected = await inspectMedia(input.buffer);
+  const { thumbnail, ext, ...metadata } = inspected;
+  const filename = input.filename.replace(/\.[^.]+$/, "") + "." + ext;
+  const key = makeStorageKey(input.userId, filename);
+  const stored = await putObject({ key, body: input.buffer, contentType: metadata.mimeType });
+  let preview: Awaited<ReturnType<typeof putObject>> | undefined;
+  try {
+    if (thumbnail) preview = await putObject({ key: makeStorageKey(input.userId, "thumbnail.jpg"), body: thumbnail, contentType: "image/jpeg" });
+    return { ...metadata, filename, url: stored.url, storageKey: stored.storageKey,
+      thumbnailUrl: preview?.url, thumbnailStorageKey: preview?.storageKey,
+      source: "upload", notes: "Inspected uploaded media" };
+  } catch (error) {
+    await deleteObject(stored.storageKey);
+    if (preview) await deleteObject(preview.storageKey);
+    throw error;
   }
-  const isVideo = input.mimeType.startsWith("video");
-  const key = makeStorageKey(input.userId, input.filename);
-  const stored = await putObject({
-    key,
-    body: input.buffer,
-    contentType: input.mimeType,
-  });
-
-  let width = 1080;
-  let height = isVideo ? 1920 : 1080;
-  if (!isVideo) {
-    try {
-      const sharp = (await import("sharp")).default;
-      const meta = await sharp(input.buffer).metadata();
-      width = meta.width || width;
-      height = meta.height || height;
-    } catch {
-      /* keep defaults */
-    }
-  }
-
-  return {
-    filename: input.filename,
-    mimeType: input.mimeType,
-    mediaType: isVideo ? "video" : "image",
-    url: stored.url,
-    storageKey: stored.storageKey,
-    width,
-    height,
-    durationSec: isVideo ? 15 : undefined,
-    source: "upload",
-    notes: `Uploaded via ${stored.mode === "s3" ? "AWS S3" : "local public/uploads"}`,
-  };
 }
 
 type AssetRef = {

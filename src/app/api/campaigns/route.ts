@@ -5,6 +5,9 @@ import { z } from "zod";
 import { requireSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
+import { campaignMediaIssue } from "@/lib/services/render/campaign-media";
+import { withBusinessState } from "@/lib/services/onboarding/business-state";
+import { StoryboardError } from "@/lib/services/storyboard/validate";
 import {
   META_OBJECTIVES,
   assertSelectableAssets,
@@ -135,11 +138,20 @@ export async function POST(req: Request) {
     if (data.mediaAssetId) {
       media = await prisma.mediaAsset.findFirst({
         where: { id: data.mediaAssetId, userId: session.id },
+        include: { renderedBy: { select: { userId: true, status: true } } },
       });
       if (!media) return jsonError("Media asset not found for this business (FR-029 / BR-010).", 404);
     }
 
     const business = await prisma.businessProfile.findUnique({ where: { userId: session.id } });
+    if (creative.templateId === "photo-v1") {
+      const { parsePhoto } = await import("@/lib/services/ads/photo");
+      const version = parsePhoto(creative.generationMetaJson);
+      if (!version || version.businessId !== business?.id || version.mediaId !== media?.id)
+        return jsonError("Use the matching photo and copy from Draft Ads.", 409);
+      if (data.placements?.some(p => p !== "feed_square"))
+        return jsonError("This photo draft was reviewed for square feed only.", 400);
+    }
     const geocode = resolveLocationCandidate(data.resolvedLocation || business?.location);
     const targeting = data.targeting || {
       countries: ["US"],
@@ -152,7 +164,11 @@ export async function POST(req: Request) {
 
     const placements = (data.placements?.length
       ? data.placements
-      : ["feed_square"]) as MetaPlacement[];
+      : [media?.source === "storyboard_render" && media.placement ? media.placement : "feed_square"]) as MetaPlacement[];
+    if (media) {
+      const issue = campaignMediaIssue(media, session.id, business?.id || null, placements);
+      if (issue) return jsonError(issue, 409);
+    }
 
     if (data.budgetType === "LIFETIME" && !data.scheduleEnd) {
       return jsonError("Lifetime budget requires an end date (FR-028).", 400);
@@ -255,7 +271,14 @@ export async function POST(req: Request) {
       localStatus = "READY";
     }
 
-    const campaign = await prisma.campaign.create({
+    const campaign = await withBusinessState(prisma, session.id, async (tx, state) => {
+      if (media) {
+        const current = await tx.mediaAsset.findFirst({ where: { id: media.id, userId: session.id }, include: { renderedBy: { select: { userId: true, status: true } } } });
+        if (!current) throw new StoryboardError("Selected media was removed. Choose an available file.", 409);
+        const issue = campaignMediaIssue(current, session.id, state.business?.id || null, placements);
+        if (issue) throw new StoryboardError(issue, 409);
+      }
+      return tx.campaign.create({
       data: {
         userId: session.id,
         adCreativeId: creative.id,
@@ -283,6 +306,7 @@ export async function POST(req: Request) {
         metricsAvailable: false,
       },
       include: campaignInclude(),
+      });
     });
 
     if (metaResult?.success) {
@@ -316,7 +340,7 @@ export async function PATCH(req: Request) {
     const data = patchSchema.parse(await req.json());
     const campaign = await prisma.campaign.findFirst({
       where: { id: data.id, userId: session.id },
-      include: { adCreative: true, mediaAsset: true },
+      include: { adCreative: true, mediaAsset: { include: { renderedBy: { select: { userId: true, status: true } } } } },
     });
     if (!campaign) return jsonError("Campaign not found", 404);
 
@@ -335,6 +359,8 @@ export async function PATCH(req: Request) {
     }
 
     if (data.action === "review") {
+      const business = await prisma.businessProfile.findUnique({ where: { userId: session.id } });
+      const mediaIssue = campaign.mediaAsset ? campaignMediaIssue(campaign.mediaAsset, session.id, business?.id || null, safeJson(campaign.placements, [] as string[])) : "Attach media before review.";
       const targeting = safeJson(campaign.targeting, {} as Record<string, unknown>);
       const bradley = runBradleyFilterForDeploy({
         headline: campaign.adCreative?.headline || "",
@@ -348,13 +374,13 @@ export async function PATCH(req: Request) {
           cities?: string[];
         },
       });
-      const localStatus = bradley.passed && campaign.mediaAssetId ? "READY" : "DRAFT";
+      const localStatus = bradley.passed && !mediaIssue ? "READY" : "DRAFT";
       const updated = await prisma.campaign.update({
         where: { id: campaign.id },
         data: { localStatus },
         include: campaignInclude(),
       });
-      return jsonOk({ campaign: updated, bradley });
+      return jsonOk({ campaign: updated, bradley, mediaIssue });
     }
 
     if (data.action === "duplicate") {

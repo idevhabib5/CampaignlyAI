@@ -135,6 +135,10 @@ export function Results({ workspace: w }: { workspace: Workspace }) {
           {b.category} · {b.location} · {b.brandTone} tone
         </p>
         <p className="mt-3">{b.services}</p>
+        <p className="mt-2 text-xs text-slate-500">
+          This account is linked to this business. Update services and branding in Settings;
+          business name or website domain corrections require review.
+        </p>
         <p className="mt-1 text-sm text-slate-600">
           Audience: {b.targetAudience}
         </p>

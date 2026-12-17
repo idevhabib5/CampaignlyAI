@@ -1,3 +1,4 @@
+import { withBusinessState } from "@/lib/services/onboarding/business-state";
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -13,6 +14,8 @@ import { AiStatusCard } from "./ai-status-card";
 export default async function SettingsPage() {
   const user = await getCurrentUser();
   if (!user) return null; // The dashboard layout handles session recovery.
+
+  const { business } = await withBusinessState(prisma, user.id, async (_tx, state) => state);
 
   const notifications = await prisma.notification.findMany({
     where: { userId: user.id },
@@ -65,22 +68,24 @@ export default async function SettingsPage() {
         <BusinessProfileForm
           aiMode={liveAi ? "live" : "mock_or_unconfigured"}
           initial={
-            user.business
+            business
               ? {
-                  businessName: user.business.businessName,
-                  industry: user.business.industry,
-                  industryOther: user.business.industryOther,
-                  category: user.business.category,
-                  brandTone: user.business.brandTone,
-                  brandFont: user.business.brandFont,
-                  communicationStyle: user.business.communicationStyle,
-                  targetAudience: user.business.targetAudience,
-                  website: user.business.website,
-                  location: user.business.location,
-                  services: user.business.services,
-                  brandColors: user.business.brandColors,
-                  logoUrl: user.business.logoUrl,
-                  aiRecommendations: user.business.aiRecommendations,
+                  identityLocked: Boolean(business.identityLockedAt || business.onboardingComplete),
+                  identityReviewReason: business.identityReviewReason,
+                  businessName: business.businessName,
+                  industry: business.industry,
+                  industryOther: business.industryOther,
+                  category: business.category,
+                  brandTone: business.brandTone,
+                  brandFont: business.brandFont,
+                  communicationStyle: business.communicationStyle,
+                  targetAudience: business.targetAudience,
+                  website: business.website,
+                  location: business.location,
+                  services: business.services,
+                  brandColors: business.brandColors,
+                  logoUrl: business.logoUrl,
+                  aiRecommendations: business.aiRecommendations,
                 }
               : null
           }

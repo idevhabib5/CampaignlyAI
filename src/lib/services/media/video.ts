@@ -1,106 +1,13 @@
-import { mkdir, writeFile, unlink, readFile, access } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { mkdir, writeFile, unlink, readFile } from "node:fs/promises";
 import path from "node:path";
-import { tmpdir, homedir } from "node:os";
+import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { ensureFfmpegPaths } from "./ffmpeg-runtime";
+export { ensureFfmpegPaths, isFfmpegAvailable } from "./ffmpeg-runtime";
+import { inspectMedia } from "./inspect";
 import ffmpeg from "fluent-ffmpeg";
 import { putObject, makeStorageKey } from "./storage";
 import type { BrandKit } from "./image";
-
-let resolved = false;
-
-function candidateBins() {
-  const home = homedir();
-  const local = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
-  return [
-    process.env.FFMPEG_PATH,
-    process.env.FFPROBE_PATH,
-    "ffmpeg",
-    "ffprobe",
-    path.join(local, "Microsoft", "WinGet", "Links", "ffmpeg.exe"),
-    path.join(local, "Microsoft", "WinGet", "Links", "ffprobe.exe"),
-    "C:\\ffmpeg\\bin\\ffmpeg.exe",
-    "C:\\ffmpeg\\bin\\ffprobe.exe",
-  ].filter(Boolean) as string[];
-}
-
-function whichOnPath(bin: string): string | null {
-  try {
-    const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, [bin], { encoding: "utf8" }).trim().split(/\r?\n/)[0];
-    return out || null;
-  } catch {
-    return null;
-  }
-}
-
-async function fileExists(p: string) {
-  try {
-    await access(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Point fluent-ffmpeg at WinGet / PATH binaries even if the Node process started before install. */
-export async function ensureFfmpegPaths(): Promise<{ ffmpegPath?: string; ffprobePath?: string }> {
-  if (resolved) {
-    return {};
-  }
-  let ffmpegPath =
-    process.env.FFMPEG_PATH ||
-    whichOnPath("ffmpeg") ||
-    whichOnPath("ffmpeg.exe") ||
-    null;
-  let ffprobePath =
-    process.env.FFPROBE_PATH ||
-    whichOnPath("ffprobe") ||
-    whichOnPath("ffprobe.exe") ||
-    null;
-
-  for (const c of candidateBins()) {
-    if (!ffmpegPath && /ffmpeg(\.exe)?$/i.test(c) && (c === "ffmpeg" ? whichOnPath("ffmpeg") : existsSync(c))) {
-      ffmpegPath = c === "ffmpeg" ? whichOnPath("ffmpeg") : c;
-    }
-    if (!ffprobePath && /ffprobe(\.exe)?$/i.test(c) && (c === "ffprobe" ? whichOnPath("ffprobe") : existsSync(c))) {
-      ffprobePath = c === "ffprobe" ? whichOnPath("ffprobe") : c;
-    }
-  }
-
-  // WinGet Links folder (common after winget install Gyan.FFmpeg)
-  const wingetFfmpeg = path.join(
-    process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
-    "Microsoft",
-    "WinGet",
-    "Links",
-    "ffmpeg.exe"
-  );
-  const wingetFfprobe = path.join(
-    process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
-    "Microsoft",
-    "WinGet",
-    "Links",
-    "ffprobe.exe"
-  );
-  if (!ffmpegPath && (await fileExists(wingetFfmpeg))) ffmpegPath = wingetFfmpeg;
-  if (!ffprobePath && (await fileExists(wingetFfprobe))) ffprobePath = wingetFfprobe;
-
-  if (ffmpegPath) ffmpeg.setFfmpegPath(ffmpegPath);
-  if (ffprobePath) ffmpeg.setFfprobePath(ffprobePath);
-  resolved = Boolean(ffmpegPath);
-  return { ffmpegPath: ffmpegPath || undefined, ffprobePath: ffprobePath || undefined };
-}
-
-export async function isFfmpegAvailable(): Promise<boolean> {
-  await ensureFfmpegPaths();
-  return new Promise((resolve) => {
-    ffmpeg.getAvailableFormats((err) => {
-      resolve(!err);
-    });
-  });
-}
 
 async function withTempFiles(
   inputBuffer: Buffer,
@@ -125,20 +32,11 @@ async function withTempFiles(
 
 function runFfmpeg(build: (cmd: ffmpeg.FfmpegCommand) => ffmpeg.FfmpegCommand): Promise<void> {
   return new Promise((resolve, reject) => {
-    const cmd = build(ffmpeg());
+    const cmd = build(ffmpeg({ timeout: 120 }));
     cmd
       .on("end", () => resolve())
       .on("error", (err: Error) => reject(err))
       .run();
-  });
-}
-
-function probeDuration(filePath: string): Promise<number> {
-  return new Promise((resolve) => {
-    ffmpeg.ffprobe(filePath, (err, data) => {
-      if (err) return resolve(15);
-      resolve(Math.round(Number(data.format.duration) || 15));
-    });
   });
 }
 
@@ -162,13 +60,14 @@ export async function trimVideo(input: {
     );
   });
   const key = makeStorageKey(input.userId, `trim-${input.filename}.mp4`);
+  const metadata = await inspectMedia(out, false);
   const stored = await putObject({ key, body: out, contentType: "video/mp4" });
   return {
     url: stored.url,
     storageKey: stored.storageKey,
-    durationSec: Math.round(duration),
-    width: 1080,
-    height: 1920,
+    durationSec: metadata.durationSec!,
+    width: metadata.width,
+    height: metadata.height,
   };
 }
 
@@ -180,7 +79,6 @@ export async function resizeVideo(input: {
   height: number;
 }): Promise<{ url: string; storageKey: string; durationSec: number; width: number; height: number }> {
   const out = await withTempFiles(input.buffer, "mp4", async (inPath, outPath) => {
-    const dur = await probeDuration(inPath);
     await runFfmpeg((cmd) =>
       cmd
         .input(inPath)
@@ -191,23 +89,16 @@ export async function resizeVideo(input: {
         .outputOptions(["-c:v libx264", "-c:a aac", "-movflags +faststart"])
         .output(outPath)
     );
-    void dur;
   });
-  // re-probe via temp write for duration
-  const dir = path.join(tmpdir(), "campaignly-media");
-  const probePath = path.join(dir, `${randomBytes(4).toString("hex")}-probe.mp4`);
-  await writeFile(probePath, out);
-  const durationSec = await probeDuration(probePath);
-  await unlink(probePath).catch(() => undefined);
-
   const key = makeStorageKey(input.userId, `vresize-${input.width}x${input.height}-${input.filename}.mp4`);
+  const metadata = await inspectMedia(out, false);
   const stored = await putObject({ key, body: out, contentType: "video/mp4" });
   return {
     url: stored.url,
     storageKey: stored.storageKey,
-    durationSec,
-    width: input.width,
-    height: input.height,
+    durationSec: metadata.durationSec!,
+    width: metadata.width,
+    height: metadata.height,
   };
 }
 
@@ -231,13 +122,14 @@ export async function brandVideo(input: {
     );
   });
   const key = makeStorageKey(input.userId, `vbrand-${input.filename}.mp4`);
+  const metadata = await inspectMedia(out, false);
   const stored = await putObject({ key, body: out, contentType: "video/mp4" });
   return {
     url: stored.url,
     storageKey: stored.storageKey,
-    durationSec: 15,
-    width: 1080,
-    height: 1920,
+    durationSec: metadata.durationSec!,
+    width: metadata.width,
+    height: metadata.height,
   };
 }
 

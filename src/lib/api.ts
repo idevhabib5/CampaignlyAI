@@ -1,5 +1,7 @@
+import { StoryboardError } from "@/lib/services/storyboard/validate";
 import { NextResponse } from "next/server";
 import { AuthError } from "@/lib/auth";
+import { BusinessPolicyError } from "@/lib/services/onboarding/business-policy";
 import { ZodError } from "zod";
 
 export function jsonOk<T>(data: T, status = 200) {
@@ -11,6 +13,8 @@ export function jsonError(message: string, status = 400) {
 }
 
 export function handleApiError(error: unknown) {
+  if (error instanceof StoryboardError) return jsonError(error.message, error.status);
+  if (error instanceof BusinessPolicyError) return jsonError(error.message, error.status);
   if (error instanceof AuthError) {
     return jsonError(error.message, error.status);
   }

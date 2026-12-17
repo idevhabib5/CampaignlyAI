@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { BrandReview } from "@/components/onboarding/brand-review";
+import { BrandInspector } from "@/components/onboarding/brand-inspector";
 import { LocationSearchInput } from "@/components/onboarding/location-search-input";
 import {
   initialDraft,
@@ -75,6 +76,7 @@ export default function Onboarding() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [applying,setApplying]=useState(false);
   const [approved, setApproved] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const queue = useRef(Promise.resolve());
@@ -208,6 +210,7 @@ export default function Onboarding() {
     setError("");
     setDraft((prev) => ({
       ...prev,
+      ...(k==="website" ? {identity:undefined} : {}),
       form: { ...prev.form, [k]: value },
       sources: { ...prev.sources, [k]: "You" },
     }));
@@ -221,7 +224,7 @@ export default function Onboarding() {
     setShowErrors(false);
   }
   async function submit(action: "analyse" | "confirm" | "exit") {
-    if (busy) return;
+    if (busy || applying) return;
     setError("");
     if (action === "confirm" && (missing.length || !approved)) {
       setShowErrors(true);
@@ -557,11 +560,17 @@ export default function Onboarding() {
                           Logo, colours and font · Optional
                         </summary>
                         <div className="mt-5 space-y-4">
+                          <BrandInspector website={f.website} identity={d.identity} onApplying={setApplying} auto={d.method==="website"} onChange={(identity,logo,apply)=>{
+                            update({identity});
+                            if(logo)edit("logoUrl",logo);
+                            if(apply && identity.colors.primary)edit("primary",identity.colors.primary.hex);
+                            if(apply && identity.colors.accent)edit("secondary",identity.colors.accent.hex);
+                          }}/>
                           <BrandReview
                             key={f.website}
                             website={f.website}
                             logo={f.logoUrl}
-                            auto={!!f.website && !f.logoUrl}
+                            auto={false}
                             onConfirm={(url, colour) => {
                               edit("logoUrl", url);
                               if (colour) edit("primary", colour);
@@ -594,7 +603,7 @@ export default function Onboarding() {
                           checked={approved}
                           onChange={(e) => setApproved(e.target.checked)}
                         />
-                        I confirm these business details and offers. Use them to
+                        I confirm these business details and offers. This account will be linked to this business; its name and website domain will be locked. Use them to
                         prepare my private draft and sample reply.
                       </label>
                     </>
@@ -610,6 +619,7 @@ export default function Onboarding() {
                 {review ? (
                   <button
                     className="btn-primary"
+                    disabled={applying}
                     onClick={() => submit("confirm")}
                   >
                     {busy === "confirm"
