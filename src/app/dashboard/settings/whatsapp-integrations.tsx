@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { StatusBadge } from "@/components/ui";
+import { WhatsAppEmbeddedSignupButton } from "@/components/whatsapp/embedded-signup";
 
 type Connection = {
   connected: boolean;
@@ -16,6 +17,13 @@ type Connection = {
   webhookSecretConfigured?: boolean;
   mockMode: boolean;
   liveCloud?: boolean;
+  connectedVia?: string | null;
+  embeddedSignup?: {
+    enabled: boolean;
+    appId: string | null;
+    configId: string | null;
+    graphVersion: string;
+  };
 };
 
 export function WhatsAppIntegrationsCard() {
@@ -73,8 +81,8 @@ export function WhatsAppIntegrationsCard() {
         <div>
           <h2 className="font-semibold text-teal-950">Integrations · WhatsApp</h2>
           <p className="mt-1 text-xs text-slate-500">
-            Shared Campaignly Cloud number — inbound from anyone is routed to the platform inbox.
-            Opening WhatsApp auto-connects when credentials are configured.
+            Connect this workspace to your WhatsApp Business account with Embedded Signup.
+            Demo mode still uses the shared mock inbox.
           </p>
         </div>
         <StatusBadge status={connection?.status || "DISCONNECTED"} />
@@ -123,7 +131,23 @@ export function WhatsAppIntegrationsCard() {
       {error && <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        {!connected ? (
+        {!connected &&
+        connection?.embeddedSignup?.enabled &&
+        connection.embeddedSignup.appId &&
+        connection.embeddedSignup.configId ? (
+          <WhatsAppEmbeddedSignupButton
+            appId={connection.embeddedSignup.appId}
+            configId={connection.embeddedSignup.configId}
+            graphVersion={connection.embeddedSignup.graphVersion}
+            disabled={busy}
+            className="rounded-md bg-[#1877f2] px-4 py-2 text-sm font-bold text-white hover:bg-[#166fe5] disabled:opacity-60"
+            onError={(msg) => setError(msg)}
+            onConnected={(payload) => {
+              setMessage(payload.message || "WhatsApp connected.");
+              void refresh();
+            }}
+          />
+        ) : !connected ? (
           <button className="btn-primary" disabled={busy} onClick={() => run("connect")}>
             Connect WhatsApp
           </button>
@@ -140,7 +164,9 @@ export function WhatsAppIntegrationsCard() {
       <p className="mt-3 text-xs text-amber-800">
         {connection?.mockMode !== false
           ? "USE_MOCK_WHATSAPP=true — Cloud sends are simulated."
-          : "Live Graph mode — requires WHATSAPP_TOKEN and phone number ID."}
+          : connection?.embeddedSignup?.enabled
+            ? "Live mode — each workspace connects its own WhatsApp number with Facebook Login."
+            : "Live Graph mode — requires WHATSAPP_TOKEN and phone number ID."}
       </p>
     </div>
   );

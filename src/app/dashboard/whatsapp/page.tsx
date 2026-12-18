@@ -20,6 +20,7 @@ import { EmptyState, ProfileMenu, StatusBadge, useDashboardChrome } from "@/comp
 import { parseJson } from "@/lib/utils";
 import { LeadInsightsDrawer } from "./lead-insights-drawer";
 import { WhatsAppCampaignDialog } from "./campaigns-dialog";
+import { WhatsAppEmbeddedSignupButton } from "@/components/whatsapp/embedded-signup";
 
 function looksLikePhone(value: string) {
   const digits = value.replace(/\D/g, "");
@@ -92,6 +93,12 @@ type Connection = {
   templatesReady: boolean;
   mockMode: boolean;
   liveCloud: boolean;
+  embeddedSignup?: {
+    enabled: boolean;
+    appId: string | null;
+    configId: string | null;
+    graphVersion: string;
+  };
 };
 
 type LastScored = {
@@ -497,6 +504,25 @@ export default function WhatsAppPage() {
                       <Unplug className="h-4 w-4" />
                       Disconnect
                     </button>
+                  ) : connection?.embeddedSignup?.enabled &&
+                    connection.embeddedSignup.appId &&
+                    connection.embeddedSignup.configId ? (
+                    <div className="px-3 py-2">
+                      <WhatsAppEmbeddedSignupButton
+                        appId={connection.embeddedSignup.appId}
+                        configId={connection.embeddedSignup.configId}
+                        graphVersion={connection.embeddedSignup.graphVersion}
+                        disabled={busy}
+                        className="flex w-full items-center gap-2 rounded-lg bg-[#1877f2] px-3 py-2 text-left text-sm font-semibold text-white hover:bg-[#166fe5] disabled:opacity-60"
+                        onError={(message) => {
+                          if (message) setNotice(message);
+                        }}
+                        onConnected={(payload) => {
+                          setNotice(payload.message || "WhatsApp connected.");
+                          void load();
+                        }}
+                      />
+                    </div>
                   ) : (
                     <button
                       type="button"
@@ -660,7 +686,37 @@ export default function WhatsAppPage() {
 
             {/* Thread */}
             <div className="relative flex min-h-0 min-w-0 flex-col bg-[#e8f0ee]">
-              {!active ? (
+              {!connection?.connected &&
+              connection?.embeddedSignup?.enabled &&
+              connection.embeddedSignup.appId &&
+              connection.embeddedSignup.configId ? (
+                <div className="grid flex-1 place-items-center p-6">
+                  <div className="max-w-sm rounded-2xl border border-[var(--line)] bg-white p-5 text-center shadow-sm">
+                    <div className="font-display text-lg font-semibold text-teal-950">
+                      Connect your WhatsApp Business
+                    </div>
+                    <p className="mt-2 text-sm text-teal-800/70">
+                      Login with Facebook to link this workspace to your own WhatsApp number.
+                    </p>
+                    <div className="mt-4 flex justify-center">
+                      <WhatsAppEmbeddedSignupButton
+                        appId={connection.embeddedSignup.appId}
+                        configId={connection.embeddedSignup.configId}
+                        graphVersion={connection.embeddedSignup.graphVersion}
+                        disabled={busy}
+                        className="rounded-md bg-[#1877f2] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#166fe5] disabled:opacity-60"
+                        onError={(message) => {
+                          if (message) setNotice(message);
+                        }}
+                        onConnected={(payload) => {
+                          setNotice(payload.message || "WhatsApp connected.");
+                          void load();
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : !active ? (
                 <div className="grid flex-1 place-items-center text-sm text-teal-700/70">
                   Select a conversation
                 </div>

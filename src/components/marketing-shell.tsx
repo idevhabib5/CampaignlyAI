@@ -199,6 +199,7 @@ export function MarketingFooter() {
               <Link href="/contact">Contact Us</Link>
               <Link href="/privacy">Privacy Policy</Link>
               <Link href="/terms">Terms and Conditions</Link>
+              <Link href="/data-deletion">Data deletion</Link>
             </div>
           </div>
         </div>

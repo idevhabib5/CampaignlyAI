@@ -13,6 +13,7 @@ import {
   sendCloudTemplate,
   sendCloudText,
 } from "../cloud";
+import { resolveWhatsAppCredentialsForConversation } from "../credentials";
 import { eligibilityCheck } from "./eligibility";
 import { notifyReadyIfNeeded } from "./notify-ready";
 import { DEMO_INBOUND_SAMPLES, scoreInboundMessage } from "./score";
@@ -110,7 +111,11 @@ export async function persistOutboundMessage(params: {
   toPhone: string;
   useTemplate: boolean;
   phoneNumberId?: string | null;
+  accessToken?: string | null;
 }) {
+  const creds = await resolveWhatsAppCredentialsForConversation(params.conversationId);
+  const phoneNumberId = params.phoneNumberId || creds.phoneNumberId || undefined;
+  const accessToken = params.accessToken || creds.accessToken;
   const templateName = getFollowupTemplateName();
   let send;
   let storedContent = params.content;
@@ -125,7 +130,8 @@ export async function persistOutboundMessage(params: {
       send = await sendCloudText({
         toPhone: params.toPhone,
         body: params.content,
-        phoneNumberId: params.phoneNumberId || undefined,
+        phoneNumberId,
+        accessToken,
       });
     } else {
       send = await sendCloudTemplate({
@@ -133,7 +139,8 @@ export async function persistOutboundMessage(params: {
         templateName,
         languageCode: getFollowupTemplateLanguage(),
         bodyParams: [params.content.slice(0, 120)],
-        phoneNumberId: params.phoneNumberId || undefined,
+        phoneNumberId,
+        accessToken,
       });
       storedContent = `[template:${templateName}] ${params.content}`;
     }
@@ -141,7 +148,8 @@ export async function persistOutboundMessage(params: {
     send = await sendCloudText({
       toPhone: params.toPhone,
       body: params.content,
-      phoneNumberId: params.phoneNumberId || undefined,
+      phoneNumberId,
+      accessToken,
     });
   }
 

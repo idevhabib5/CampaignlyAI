@@ -9,7 +9,10 @@ import {
   getConfiguredDisplayNumber,
   getConfiguredPhoneNumberId,
   getConfiguredWabaId,
+  getFacebookAppId,
   getFollowupTemplateName,
+  getWhatsAppEmbeddedConfigId,
+  getWhatsAppGraphVersion,
   hasLiveWhatsAppCredentials,
   isMockWhatsAppEnabled,
   listMessageTemplates,
@@ -18,9 +21,13 @@ import {
   phonesMatch,
   isLiveWhatsAppCloudEnabled,
   hasWhatsAppAppSecret,
+  envWhatsAppToken,
   verifyWebhookSignature,
   type ParsedInboundMessage,
 } from "./cloud";
+import { resolveWhatsAppCredentials } from "./credentials";
+import { isEmbeddedSignupEnabled } from "./embedded-signup";
+import { encryptWhatsAppToken, tokenPreview } from "./token-crypto";
 import {
   SERVICE_WINDOW_MS,
   cancelQueuedJobsForConversation,
@@ -34,6 +41,9 @@ import {
 export * from "./scoring";
 export * from "./cloud";
 export * from "./engine";
+export * from "./credentials";
+export * from "./embedded-signup";
+export * from "./token-crypto";
 
 export type WhatsAppConnectionSnapshot = {
   connected: boolean;
@@ -42,11 +52,18 @@ export type WhatsAppConnectionSnapshot = {
   displayNumber: string | null;
   wabaId: string | null;
   tokenPreview: string | null;
+  connectedVia: string | null;
   templatesReady: boolean;
   followupTemplate: string | null;
   webhookSecretConfigured: boolean;
   mockMode: boolean;
   liveCloud: boolean;
+  embeddedSignup: {
+    enabled: boolean;
+    appId: string | null;
+    configId: string | null;
+    graphVersion: string;
+  };
 };
 
 /** Account that owns the shared Cloud number inbox (inbound from anyone). */
@@ -80,12 +97,20 @@ export async function ensurePlatformWhatsAppInbox() {
   if (!userId) {
     return { ok: false as const, error: "inbox_user_missing" };
   }
+  const existing = await prisma.whatsAppConnection.findUnique({ where: { userId } });
+  if (existing?.status === "DISCONNECTED") {
+    return { ok: true as const, userId, snapshot: await getConnectionSnapshot(userId) };
+  }
+  if (existing?.status === "CONNECTED" && existing.connectedVia === "embedded_signup") {
+    return { ok: true as const, userId, snapshot: await getConnectionSnapshot(userId) };
+  }
   if (!isLiveWhatsAppCloudEnabled() && isMockWhatsAppEnabled()) {
     const { snapshot } = await connectWhatsApp(userId);
     return { ok: true as const, userId, snapshot };
   }
-  if (!hasLiveWhatsAppCredentials() && !isMockWhatsAppEnabled()) {
-    return { ok: false as const, error: "credentials_missing" };
+  if (!hasLiveWhatsAppCredentials()) {
+    // Per-business Embedded Signup does not require the shared env token.
+    return { ok: true as const, userId, snapshot: await getConnectionSnapshot(userId) };
   }
   const { snapshot } = await connectWhatsApp(userId);
   return { ok: true as const, userId, snapshot };
@@ -102,11 +127,18 @@ export async function getConnectionSnapshot(userId: string): Promise<WhatsAppCon
     displayNumber: row?.displayNumber ?? null,
     wabaId: row?.wabaId ?? null,
     tokenPreview: row?.tokenPreview ?? null,
+    connectedVia: row?.connectedVia ?? null,
     templatesReady: row?.templatesReady ?? false,
     followupTemplate,
     webhookSecretConfigured: hasWhatsAppAppSecret(),
     mockMode: isMockWhatsAppEnabled(),
     liveCloud: isLiveWhatsAppCloudEnabled(),
+    embeddedSignup: {
+      enabled: isEmbeddedSignupEnabled(),
+      appId: getFacebookAppId() || null,
+      configId: getWhatsAppEmbeddedConfigId() || null,
+      graphVersion: getWhatsAppGraphVersion(),
+    },
   };
 }
 
@@ -114,22 +146,25 @@ export async function connectWhatsApp(userId: string) {
   const phoneNumberId = getConfiguredPhoneNumberId();
   let displayNumber = getConfiguredDisplayNumber();
   const wabaId = getConfiguredWabaId() || null;
-  const tokenPreview = isLiveWhatsAppCloudEnabled()
-    ? `${(process.env.WHATSAPP_TOKEN || "").slice(0, 8)}…`
+  const envToken = envWhatsAppToken();
+  const preview = isLiveWhatsAppCloudEnabled()
+    ? tokenPreview(envToken)
     : "EAAG...mock_wa_token";
+  const accessTokenEnc =
+    isLiveWhatsAppCloudEnabled() && envToken ? encryptWhatsAppToken(envToken) : null;
 
   let templatesReady = Boolean(getFollowupTemplateName()) || !isLiveWhatsAppCloudEnabled();
   let status: "CONNECTED" | "INVALID" = "CONNECTED";
 
-  if (isLiveWhatsAppCloudEnabled()) {
-    const profile = await fetchPhoneNumberProfile(phoneNumberId);
+  if (isLiveWhatsAppCloudEnabled() && envToken && phoneNumberId) {
+    const profile = await fetchPhoneNumberProfile(phoneNumberId, envToken);
     if (!profile) {
       status = "INVALID";
     } else {
       displayNumber = profile.displayPhoneNumber || displayNumber;
     }
     if (wabaId) {
-      const templates = await listMessageTemplates(wabaId);
+      const templates = await listMessageTemplates(wabaId, envToken);
       const followup = getFollowupTemplateName();
       templatesReady = followup
         ? templates.some((t) => t.name === followup && t.status === "APPROVED")
@@ -137,6 +172,8 @@ export async function connectWhatsApp(userId: string) {
     } else {
       templatesReady = Boolean(getFollowupTemplateName());
     }
+  } else if (isLiveWhatsAppCloudEnabled() && !envToken) {
+    status = "INVALID";
   }
 
   const connection = await prisma.whatsAppConnection.upsert({
@@ -147,7 +184,9 @@ export async function connectWhatsApp(userId: string) {
       phoneNumberId,
       displayNumber,
       wabaId,
-      tokenPreview,
+      tokenPreview: preview,
+      accessTokenEnc,
+      connectedVia: "platform_env",
       templatesReady,
       connectedAt: status === "CONNECTED" ? new Date() : null,
       disconnectedAt: null,
@@ -157,7 +196,9 @@ export async function connectWhatsApp(userId: string) {
       phoneNumberId,
       displayNumber,
       wabaId,
-      tokenPreview,
+      tokenPreview: preview,
+      accessTokenEnc,
+      connectedVia: "platform_env",
       templatesReady,
       connectedAt: status === "CONNECTED" ? new Date() : null,
       disconnectedAt: null,
@@ -179,6 +220,10 @@ export async function disconnectWhatsApp(userId: string) {
     update: {
       status: "DISCONNECTED",
       templatesReady: false,
+      accessTokenEnc: null,
+      tokenPreview: null,
+      tokenExpiresAt: null,
+      connectedVia: null,
       disconnectedAt: new Date(),
     },
   });
@@ -197,25 +242,21 @@ export async function processDueJobs(userId: string) {
 }
 
 export async function findUserIdByPhoneNumberId(phoneNumberId: string) {
+  if (phoneNumberId) {
+    const row = await prisma.whatsAppConnection.findFirst({
+      where: { phoneNumberId, status: "CONNECTED" },
+      orderBy: { connectedAt: "asc" },
+    });
+    if (row) return row.userId;
+  }
+
   const configured = getConfiguredPhoneNumberId();
-  if (phoneNumberId === configured || !phoneNumberId) {
+  if (!phoneNumberId || phoneNumberId === configured) {
     const ensured = await ensurePlatformWhatsAppInbox();
     if (ensured.ok) return ensured.userId;
   }
 
-  const inboxId = await resolvePlatformInboxUserId();
-  if (inboxId) {
-    const inboxConn = await prisma.whatsAppConnection.findFirst({
-      where: { userId: inboxId, phoneNumberId, status: "CONNECTED" },
-    });
-    if (inboxConn) return inboxId;
-  }
-
-  const row = await prisma.whatsAppConnection.findFirst({
-    where: { phoneNumberId, status: "CONNECTED" },
-    orderBy: { connectedAt: "asc" },
-  });
-  return row?.userId ?? null;
+  return null;
 }
 
 export async function findConversationByInboundPhone(userId: string, fromPhone: string) {
@@ -306,14 +347,16 @@ async function handleWebhookMessage(
   msg: ParsedInboundMessage,
   handled: Array<{ providerMessageId: string; result: string }>
 ) {
-  const existingGlobal = await findConversationByInboundPhoneGlobal(msg.from);
-  let userId =
-    existingGlobal?.userId ||
-    (msg.phoneNumberId ? await findUserIdByPhoneNumberId(msg.phoneNumberId) : null);
+  let userId = msg.phoneNumberId
+    ? await findUserIdByPhoneNumberId(msg.phoneNumberId)
+    : null;
 
   if (!userId) {
-    const ensured = await ensurePlatformWhatsAppInbox();
-    userId = ensured.ok ? ensured.userId : null;
+    const configured = getConfiguredPhoneNumberId();
+    if (!msg.phoneNumberId || msg.phoneNumberId === configured) {
+      const ensured = await ensurePlatformWhatsAppInbox();
+      userId = ensured.ok ? ensured.userId : null;
+    }
   }
 
   if (!userId) {
@@ -332,8 +375,7 @@ async function handleWebhookMessage(
     return;
   }
 
-  let conversation =
-    existingGlobal || (await findConversationByInboundPhone(userId, msg.from));
+  let conversation = await findConversationByInboundPhone(userId, msg.from);
   if (!conversation) {
     const lead = await prisma.lead.create({
       data: {
@@ -500,13 +542,15 @@ export async function sendOwnerMessage(params: {
     !!conversation.serviceWindowExpiresAt &&
     conversation.serviceWindowExpiresAt.getTime() > Date.now();
 
+  const creds = await resolveWhatsAppCredentials(params.userId);
   await persistOutboundMessage({
     conversationId: conversation.id,
     sender: "OWNER",
     content: params.content,
     toPhone: conversation.lead.phone || "",
     useTemplate: !windowOpen,
-    phoneNumberId: connection.phoneNumberId,
+    phoneNumberId: creds.phoneNumberId || connection.phoneNumberId,
+    accessToken: creds.accessToken,
   });
 
   await cancelQueuedJobsForConversation(conversation.id, "owner_takeover");

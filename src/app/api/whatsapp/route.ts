@@ -12,6 +12,8 @@ import {
   ensurePlatformWhatsAppInbox,
   getConnectionSnapshot,
   getConfiguredDisplayNumber,
+  isEmbeddedSignupEnabled,
+  isMockWhatsAppEnabled,
   handleInboundScored,
   processDueJobs,
   releaseToAi,
@@ -27,11 +29,11 @@ export async function GET(req: Request) {
     if (new URL(req.url).searchParams.get("refresh") === "1") {
       return jsonOk({ conversations: await listConversationsForUser(session.id) });
     }
-    // Shared Cloud number: keep platform inbox connected so anyone can message in.
+    // Shared Cloud number: keep the platform inbox connected for inbound routing.
     await ensurePlatformWhatsAppInbox();
-    // Attach this logged-in user to the same number for inbox/send UI.
+    // Mock/demo: keep auto-connect. Live Embedded Signup: each business connects itself.
     const existing = await getConnectionSnapshot(session.id);
-    if (existing.status !== "CONNECTED") {
+    if (existing.status !== "CONNECTED" && isMockWhatsAppEnabled()) {
       await connectWhatsApp(session.id);
     }
 
@@ -98,6 +100,9 @@ export async function POST(req: Request) {
     const data = messageSchema.parse(await req.json());
 
     if (data.action === "connect") {
+      if (isEmbeddedSignupEnabled() && !isMockWhatsAppEnabled()) {
+        return jsonError("Use Login with Facebook to connect your WhatsApp Business account.", 400);
+      }
       const { snapshot } = await connectWhatsApp(session.id);
       return jsonOk({ connection: snapshot, message: "WhatsApp connected." });
     }

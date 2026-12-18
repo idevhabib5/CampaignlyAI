@@ -385,6 +385,9 @@ model WhatsAppConnection {
   displayNumber   String?
   wabaId          String?
   tokenPreview    String?
+  accessTokenEnc  String?
+  tokenExpiresAt  DateTime?
+  connectedVia    String? // embedded_signup | platform_env
   templatesReady  Boolean   @default(false)
   connectedAt     DateTime?
   disconnectedAt  DateTime?

@@ -12,6 +12,7 @@ import {
   isLiveWhatsAppCloudEnabled,
   listMessageTemplates,
   normalizePhone,
+  resolveWhatsAppCredentials,
   sendCloudTemplate,
 } from "@/lib/services/whatsapp";
 
@@ -58,7 +59,11 @@ export async function GET() {
       }),
       prisma.lead.findMany({ where: { userId: { not: session.id }, phone: { not: null } }, select: { phone: true } }),
     ]);
-    const templates = await listMessageTemplates(connection.wabaId || undefined);
+    const creds = await resolveWhatsAppCredentials(session.id);
+    const templates = await listMessageTemplates(
+      connection.wabaId || creds.wabaId || undefined,
+      creds.accessToken
+    );
     const otherPhones = new Set(otherWorkspaceLeads.map((lead) => normalizePhone(lead.phone)));
     return jsonOk({
       connection,
@@ -134,9 +139,10 @@ export async function POST(req: Request) {
       });
     }
 
+    const creds = await resolveWhatsAppCredentials(session.id);
     const [connection, templates, leads] = await Promise.all([
       prisma.whatsAppConnection.findUnique({ where: { userId: session.id } }),
-      listMessageTemplates(),
+      listMessageTemplates(creds.wabaId || undefined, creds.accessToken),
       prisma.lead.findMany({
         where: { userId: session.id, id: { in: input.leadIds } },
         include: { conversation: true },
@@ -210,7 +216,8 @@ export async function POST(req: Request) {
           templateName: template.name,
           languageCode: template.language,
           bodyParams: params,
-          phoneNumberId: connection.phoneNumberId || undefined,
+          phoneNumberId: connection.phoneNumberId || creds.phoneNumberId || undefined,
+          accessToken: creds.accessToken,
         });
       } catch (error) {
         result = {

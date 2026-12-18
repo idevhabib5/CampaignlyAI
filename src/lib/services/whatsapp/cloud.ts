@@ -36,7 +36,11 @@ export type PhoneNumberProfile = {
   status: string | null;
 };
 
-const GRAPH_VERSION = (process.env.WHATSAPP_GRAPH_VERSION || "v25.0").trim();
+export function getWhatsAppGraphVersion() {
+  return (process.env.WHATSAPP_GRAPH_VERSION || "v27.0").trim();
+}
+
+const GRAPH_VERSION = getWhatsAppGraphVersion();
 
 function env(name: string) {
   return (process.env[name] || "").trim();
@@ -56,12 +60,31 @@ export function hasLiveWhatsAppCredentials() {
   return Boolean(env("WHATSAPP_TOKEN") && env("WHATSAPP_PHONE_NUMBER_ID"));
 }
 
+export function getFacebookAppId() {
+  return env("NEXT_PUBLIC_FACEBOOK_APP_ID") || env("FACEBOOK_APP_ID") || env("WHATSAPP_APP_ID");
+}
+
+export function getWhatsAppEmbeddedConfigId() {
+  return env("NEXT_PUBLIC_WHATSAPP_CONFIG_ID") || env("WHATSAPP_CONFIG_ID");
+}
+
+export function hasEmbeddedSignupConfig() {
+  return Boolean(getFacebookAppId() && env("WHATSAPP_APP_SECRET") && getWhatsAppEmbeddedConfigId());
+}
+
 export function hasWhatsAppAppSecret() {
   return Boolean(env("WHATSAPP_APP_SECRET"));
 }
 
 export function isLiveWhatsAppCloudEnabled() {
-  return !isMockWhatsAppEnabled() && hasLiveWhatsAppCredentials();
+  return (
+    !isMockWhatsAppEnabled() &&
+    (hasLiveWhatsAppCredentials() || hasEmbeddedSignupConfig())
+  );
+}
+
+export function envWhatsAppToken() {
+  return env("WHATSAPP_TOKEN");
 }
 
 export function getWhatsAppVerifyToken() {
@@ -126,11 +149,13 @@ export function signWebhookBody(rawBody: string): string {
 }
 
 export async function fetchPhoneNumberProfile(
-  phoneNumberId?: string
+  phoneNumberId?: string,
+  accessToken?: string | null
 ): Promise<PhoneNumberProfile | null> {
   if (!isLiveWhatsAppCloudEnabled()) return null;
   const id = phoneNumberId || getConfiguredPhoneNumberId();
-  const token = env("WHATSAPP_TOKEN");
+  const token = (accessToken || env("WHATSAPP_TOKEN")).trim();
+  if (!token || !id) return null;
   const res = await fetch(
     graphUrl(
       `${id}?fields=display_phone_number,verified_name,quality_rating,status,messaging_limit_tier`
@@ -155,7 +180,7 @@ export async function fetchPhoneNumberProfile(
   };
 }
 
-export async function listMessageTemplates(wabaId?: string) {
+export async function listMessageTemplates(wabaId?: string, accessToken?: string | null) {
   const id = (wabaId || getConfiguredWabaId()).trim();
   if (!isLiveWhatsAppCloudEnabled()) {
     return [
@@ -173,7 +198,8 @@ export async function listMessageTemplates(wabaId?: string) {
     ];
   }
   if (!id) return [];
-  const token = env("WHATSAPP_TOKEN");
+  const token = (accessToken || env("WHATSAPP_TOKEN")).trim();
+  if (!token) return [];
   const res = await fetch(
     graphUrl(`${id}/message_templates?limit=100&fields=name,status,language,category,components`),
     { headers: { Authorization: `Bearer ${token}` } }
@@ -210,6 +236,7 @@ export async function sendCloudText(params: {
   toPhone: string;
   body: string;
   phoneNumberId?: string;
+  accessToken?: string | null;
 }): Promise<CloudSendResult> {
   if (!isLiveWhatsAppCloudEnabled()) {
     return {
@@ -220,7 +247,7 @@ export async function sendCloudText(params: {
   }
 
   const phoneNumberId = params.phoneNumberId || getConfiguredPhoneNumberId();
-  const token = env("WHATSAPP_TOKEN");
+  const token = (params.accessToken || env("WHATSAPP_TOKEN")).trim();
   const to = params.toPhone.replace(/\D/g, "");
   if (!to) {
     return {
@@ -228,6 +255,14 @@ export async function sendCloudText(params: {
       deliveryStatus: "failed",
       mock: false,
       errorMessage: "missing_recipient_phone",
+    };
+  }
+  if (!token || !phoneNumberId) {
+    return {
+      providerMessageId: mockMessageId("wamid.fail"),
+      deliveryStatus: "failed",
+      mock: false,
+      errorMessage: "whatsapp_credentials_missing",
     };
   }
 
@@ -275,6 +310,7 @@ export async function sendCloudTemplate(params: {
   languageCode?: string;
   bodyParams?: string[];
   phoneNumberId?: string;
+  accessToken?: string | null;
 }): Promise<CloudSendResult> {
   if (!isLiveWhatsAppCloudEnabled()) {
     return {
@@ -285,7 +321,7 @@ export async function sendCloudTemplate(params: {
   }
 
   const phoneNumberId = params.phoneNumberId || getConfiguredPhoneNumberId();
-  const token = env("WHATSAPP_TOKEN");
+  const token = (params.accessToken || env("WHATSAPP_TOKEN")).trim();
   const to = params.toPhone.replace(/\D/g, "");
   if (!to) {
     return {
@@ -293,6 +329,14 @@ export async function sendCloudTemplate(params: {
       deliveryStatus: "failed",
       mock: false,
       errorMessage: "missing_recipient_phone",
+    };
+  }
+  if (!token || !phoneNumberId) {
+    return {
+      providerMessageId: mockMessageId("wamid.tplfail"),
+      deliveryStatus: "failed",
+      mock: false,
+      errorMessage: "whatsapp_credentials_missing",
     };
   }
 
