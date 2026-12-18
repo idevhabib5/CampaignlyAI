@@ -14,6 +14,13 @@ const bodySchema = z.object({
   code: z.string().trim().min(8).max(2000),
   wabaId: z.string().trim().min(3).max(64),
   phoneNumberId: z.string().trim().min(3).max(64),
+  onboardingMode: z.enum(["cloud_api", "coexistence"]),
+  sessionEvent: z.enum([
+    "FINISH",
+    "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING",
+    "FINISH_ONLY_WABA",
+  ]),
+  isOnBusinessApp: z.boolean(),
 });
 
 export async function POST(req: Request) {
@@ -28,6 +35,9 @@ export async function POST(req: Request) {
       code: data.code,
       wabaId: data.wabaId,
       phoneNumberId: data.phoneNumberId,
+      onboardingMode: data.onboardingMode,
+      sessionEvent: data.sessionEvent,
+      isOnBusinessApp: data.isOnBusinessApp,
     });
     const connection = await getConnectionSnapshot(session.id);
     return jsonOk({

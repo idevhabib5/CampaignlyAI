@@ -130,6 +130,9 @@ export async function completeEmbeddedSignup(params: {
   code: string;
   wabaId: string;
   phoneNumberId: string;
+  onboardingMode: "cloud_api" | "coexistence";
+  sessionEvent: "FINISH" | "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING" | "FINISH_ONLY_WABA";
+  isOnBusinessApp: boolean;
 }) {
   if (!isEmbeddedSignupEnabled()) {
     throw new Error("WhatsApp Embedded Signup is not configured.");
@@ -140,6 +143,14 @@ export async function completeEmbeddedSignup(params: {
   const phoneNumberId = params.phoneNumberId.trim();
   if (!code || !wabaId || !phoneNumberId) {
     throw new Error("Embedded Signup did not return a code, WABA ID, and phone number ID.");
+  }
+  if (
+    (params.onboardingMode === "cloud_api" && params.sessionEvent === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") ||
+    (params.onboardingMode === "coexistence" &&
+      params.sessionEvent !== "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING" &&
+      !params.isOnBusinessApp)
+  ) {
+    throw new Error("Meta completed a different WhatsApp onboarding path than the one selected.");
   }
 
   const taken = await prisma.whatsAppConnection.findFirst({
@@ -161,7 +172,11 @@ export async function completeEmbeddedSignup(params: {
   }
 
   await subscribeWaba(wabaId, exchanged.accessToken);
-  await registerPhone(phoneNumberId, exchanged.accessToken);
+  // Meta has already registered a number that remains active in the WhatsApp
+  // Business app. Calling /register again can break the coexistence onboarding.
+  if (!params.isOnBusinessApp) {
+    await registerPhone(phoneNumberId, exchanged.accessToken);
+  }
 
   const profile = await fetchPhoneNumberProfile(phoneNumberId, exchanged.accessToken);
   const templates = await listMessageTemplates(wabaId, exchanged.accessToken);

@@ -696,7 +696,7 @@ export default function WhatsAppPage() {
                       Connect your WhatsApp Business
                     </div>
                     <p className="mt-2 text-sm text-teal-800/70">
-                      Login with Facebook to link this workspace to your own WhatsApp number.
+                      Choose Cloud API onboarding for a new platform number, or Business App coexistence to keep using your existing WhatsApp Business app number.
                     </p>
                     <div className="mt-4 flex justify-center">
                       <WhatsAppEmbeddedSignupButton

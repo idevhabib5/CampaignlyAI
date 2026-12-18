@@ -81,8 +81,7 @@ export function WhatsAppIntegrationsCard() {
         <div>
           <h2 className="font-semibold text-teal-950">Integrations · WhatsApp</h2>
           <p className="mt-1 text-xs text-slate-500">
-            Connect this workspace to your WhatsApp Business account with Embedded Signup.
-            Demo mode still uses the shared mock inbox.
+            Connect with a new Cloud API number or keep using your WhatsApp Business app number with coexistence. Demo mode uses the shared mock inbox.
           </p>
         </div>
         <StatusBadge status={connection?.status || "DISCONNECTED"} />
