@@ -12,7 +12,7 @@ export default function PrivacyPage() {
         <div className="mt-8 space-y-7 text-sm leading-7 text-slate-700">
           <section>
             <h2 className="text-lg font-semibold text-teal-950">About this policy</h2>
-            <p className="mt-2">This Privacy Policy explains how Campaignly.AI ("Campaignly," "we," "us," or "our") collects, uses, stores, and shares information when you use our website and marketing, advertising, lead-management, and WhatsApp tools at <a className="text-teal-800 underline" href="https://campaignlyai.ihabib.tech">campaignlyai.ihabib.tech</a> (the "Service"). By using the Service, you acknowledge this policy. If you do not agree, do not use the Service.</p>
+            <p className="mt-2">This Privacy Policy explains how Campaignly.AI (&quot;Campaignly,&quot; &quot;we,&quot; &quot;us,&quot; or &quot;our&quot;) collects, uses, stores, and shares information when you use our website and marketing, advertising, lead-management, and WhatsApp tools at <a className="text-teal-800 underline" href="https://campaignlyai.ihabib.tech">campaignlyai.ihabib.tech</a> (the &quot;Service&quot;). By using the Service, you acknowledge this policy. If you do not agree, do not use the Service.</p>
           </section>
           <section>
             <h2 className="text-lg font-semibold text-teal-950">Information we collect</h2>

@@ -10,7 +10,7 @@ export default function TermsPage() {
         <div className="mt-8 space-y-7 text-sm leading-7 text-slate-700">
           <section>
             <h2 className="text-lg font-semibold text-teal-950">Using Campaignly.AI</h2>
-            <p className="mt-2">These Terms govern your access to and use of Campaignly.AI, including its website, advertising tools, lead management, and messaging features (the "Service"). By creating an account or using the Service, you agree to these Terms. If you use the Service for a business, you confirm that you can bind that business to these Terms. You must be legally able to enter into this agreement.</p>
+            <p className="mt-2">These Terms govern your access to and use of Campaignly.AI, including its website, advertising tools, lead management, and messaging features (the &quot;Service&quot;). By creating an account or using the Service, you agree to these Terms. If you use the Service for a business, you confirm that you can bind that business to these Terms. You must be legally able to enter into this agreement.</p>
           </section>
           <section>
             <h2 className="text-lg font-semibold text-teal-950">Your account and workspace</h2>
@@ -38,7 +38,7 @@ export default function TermsPage() {
           </section>
           <section>
             <h2 className="text-lg font-semibold text-teal-950">Disclaimer and liability</h2>
-            <p className="mt-2">To the extent permitted by law, the Service is provided "as is" and "as available," without warranties of any kind, whether express or implied. To the extent permitted by law, Campaignly.AI will not be liable for indirect, incidental, special, consequential, or punitive damages, or loss of profits, data, goodwill, or business opportunities arising from your use of the Service. Nothing in these Terms limits liability that cannot legally be limited.</p>
+            <p className="mt-2">To the extent permitted by law, the Service is provided &quot;as is&quot; and &quot;as available,&quot; without warranties of any kind, whether express or implied. To the extent permitted by law, Campaignly.AI will not be liable for indirect, incidental, special, consequential, or punitive damages, or loss of profits, data, goodwill, or business opportunities arising from your use of the Service. Nothing in these Terms limits liability that cannot legally be limited.</p>
           </section>
           <section>
             <h2 className="text-lg font-semibold text-teal-950">Suspension, termination, and changes</h2>
